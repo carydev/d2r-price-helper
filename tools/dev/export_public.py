@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # 공개하는 것 (docs/배포_계획.md §2-1)
 ALLOW = [
-    "LICENSE", "update.json", "README.md", ".gitignore",
+    "LICENSE", "update.json", "README.md", ".gitignore", ".github/ISSUE_TEMPLATE/*",
     "assets/icon.ico",
     "tools/apppaths.py", "tools/winstall.py", "tools/uistyle.py", "tools/collect.py", "tools/prices.py",
     "tools/history.py", "tools/rolls.py", "tools/magic_rare.py", "tools/aliases.json",
