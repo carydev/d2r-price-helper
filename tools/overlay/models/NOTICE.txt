@@ -1,0 +1,15 @@
+D2R 시세 도우미 - 글자 판독에 쓰는 다른 사람의 저작물 고지
+Third-party components used for text recognition
+
+1. 한국어 글자 인식 모델 (Korean text recognition models)
+   - korean_PP-OCRv4_rec_mobile.onnx
+     SHA256 ab151ba9065eccd98f884cf4d927db091be86137276392072edd4f9d43ad7426
+   - korean_PP-OCRv5_rec_mobile.onnx
+     SHA256 cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b
+   원저작: PaddleOCR (PaddlePaddle / Baidu) https://github.com/PaddlePaddle/PaddleOCR
+   ONNX 변환·배포: RapidOCR https://github.com/RapidAI/RapidOCR (v3.10.0 모델 저장소, modelscope.cn/models/RapidAI/RapidOCR)
+   라이선스: Apache License 2.0 - licenses/RapidOCR-LICENSE-Apache-2.0.txt, licenses/RapidOCR-MODEL_LICENSES.md
+   바꾼 것 없음 (받은 파일 그대로).
+
+2. ONNX Runtime 1.19.2 (Microsoft) https://github.com/microsoft/onnxruntime
+   라이선스: MIT - licenses/onnxruntime-LICENSE.txt, licenses/onnxruntime-ThirdPartyNotices.txt

@@ -1,0 +1,13 @@
+# 개인 자료·생성물 (시세 DB·이름 사전·캡처는 설치 파일 안에만 들어간다)
+data/
+logs/
+build/
+dist/
+settings.json
+run_overlay.bat
+# 이 PC 전용 경로·개인 목록
+*.local.*
+# PP-OCR 모델 (용량이 커서 저장소에 안 넣음 — 출처는 tools/overlay/models/NOTICE.txt)
+tools/overlay/models/*.onnx
+__pycache__/
+*.pyc

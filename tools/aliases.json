@@ -1,0 +1,378 @@
+{
+  "_설명": "거래글 제목에서 쓰는 은어 → 아이템 영문 정식 명칭. 왼쪽이 영문명, 오른쪽이 은어 목록. 자유롭게 추가하면 된다.",
+  "Token of Absolution": [
+    "면죄"
+  ],
+  "Key of Terror": [
+    "공포열쇠",
+    "공열",
+    "공포키"
+  ],
+  "Key of Hate": [
+    "증오열쇠",
+    "증열",
+    "증오키"
+  ],
+  "Key of Destruction": [
+    "파괴열쇠",
+    "파열",
+    "파괴키"
+  ],
+  "Twisted Essence of Suffering": [
+    "안다정수",
+    "듀리정수",
+    "고통정수"
+  ],
+  "Charged Essence of Hatred": [
+    "메피정수",
+    "증오정수"
+  ],
+  "Burning Essence of Terror": [
+    "디아정수",
+    "공포정수"
+  ],
+  "Festering Essence of Destruction": [
+    "바알정수",
+    "파괴정수"
+  ],
+  "Hellfire Torch": [
+    "횃불",
+    "소서횃",
+    "팔라횃",
+    "네크횃",
+    "강령횃",
+    "바바횃",
+    "아마횃",
+    "드루횃",
+    "어쌔횃",
+    "악마횃"
+  ],
+  "Gheed’s Wager": [
+    "기드벨트",
+    "기드의내기",
+    "기드트롤벨트"
+  ],
+  "Highlord's Wrath": [
+    "하이로드",
+    "대군주"
+  ],
+  "Latent Cold Rupture": [
+    "노업냉파참",
+    "잠복냉파참",
+    "노업냉기파괴참"
+  ],
+  "Renewed Cold Rupture": [
+    "업냉파참",
+    "새로워진냉파참"
+  ],
+  "Latent Flame Rift": [
+    "노업화파참",
+    "잠복화파참",
+    "노업화염파괴참"
+  ],
+  "Renewed Flame Rift": [
+    "업화파참",
+    "새로워진화파참"
+  ],
+  "Latent Crack of the Heavens": [
+    "노업번파참",
+    "잠복번파참",
+    "노업번개파괴참"
+  ],
+  "Renewed Crack of the Heavens": [
+    "업번파참",
+    "새로워진번파참"
+  ],
+  "Latent Rotting Fissure": [
+    "노업독파참",
+    "잠복독파참"
+  ],
+  "Renewed Rotting Fissure": [
+    "업독파참",
+    "새로워진독파참"
+  ],
+  "Latent Black Cleft": [
+    "노업마파참",
+    "잠복마파참",
+    "노업마법파괴참",
+    "잠복마법파괴참"
+  ],
+  "Renewed Black Cleft": [
+    "업마파참",
+    "새로워진마파참"
+  ],
+  "Latent Bone Break": [
+    "노업물파참",
+    "잠복물파참",
+    "노업물리파괴참"
+  ],
+  "Renewed Bone Break": [
+    "업물파참",
+    "새로워진물파참"
+  ],
+  "Western Worldstone Shard": [
+    "1막세계석",
+    "서부세계석"
+  ],
+  "Eastern Worldstone Shard": [
+    "2막세계석",
+    "동부세계석"
+  ],
+  "Southern Worldstone Shard": [
+    "3막세계석",
+    "남부세계석"
+  ],
+  "Deep Worldstone Shard": [
+    "4막세계석",
+    "깊은세계석"
+  ],
+  "Northern Worldstone Shard": [
+    "5막세계석",
+    "북부세계석"
+  ],
+  "Harlequin Crest": [
+    "샤코"
+  ],
+  "Skin of the Vipermagi": [
+    "스웹"
+  ],
+  "Griffon's Eye": [
+    "그리폰"
+  ],
+  "Mara's Kaleidoscope": [
+    "마라"
+  ],
+  "The Stone of Jordan": [
+    "조던",
+    "소조"
+  ],
+  "Bul-Kathos' Wedding Band": [
+    "베나링",
+    "불카링"
+  ],
+  "Raven Frost": [
+    "레이븐"
+  ],
+  "Herald of Zakarum": [
+    "하로"
+  ],
+  "Arachnid Mesh": [
+    "거미벨트",
+    "아라크"
+  ],
+  "War Traveler": [
+    "워트"
+  ],
+  "Gore Rider": [
+    "고어"
+  ],
+  "Titan's Revenge": [
+    "타이탄"
+  ],
+  "Windforce": [
+    "윈포"
+  ],
+  "The Oculus": [
+    "오큘"
+  ],
+  "Death's Fathom": [
+    "데스패덤",
+    "데패"
+  ],
+  "Annihilus": [
+    "애니"
+  ],
+  "Gheed's Fortune": [
+    "기드"
+  ],
+  "Nightwing's Veil": [
+    "나이트윙"
+  ],
+  "Andariel's Visage": [
+    "안다뚜"
+  ],
+  "Chance Guards": [
+    "찬스"
+  ],
+  "Stormshield": [
+    "스톰쉴드"
+  ],
+  "Crown of Ages": [
+    "코아"
+  ],
+  "Verdungo's Hearty Cord": [
+    "버둥고",
+    "베르둔고",
+    "베르둥고",
+    "베르든고"
+  ],
+  "Thundergod's Vigor": [
+    "썬더갓"
+  ],
+  "Tal Rasha's Horadric Crest": [
+    "탈뚜"
+  ],
+  "Tal Rasha's Fine-Spun Cloth": [
+    "탈벨트",
+    "탈벨"
+  ],
+  "Tal Rasha's Guardianship": [
+    "탈갑",
+    "탈라샤갑옷",
+    "탈라샤갑"
+  ],
+  "Tal Rasha's Adjudication": [
+    "탈목",
+    "탈아뮬"
+  ],
+  "Tal Rasha's Lidless Eye": [
+    "탈봉",
+    "탈오브"
+  ],
+  "Talic's Anguish": [
+    "1막동상",
+    "탈릭동상",
+    "탈릭의동상"
+  ],
+  "Korlic's Pain": [
+    "2막동상",
+    "콜릭동상",
+    "콜릭의동상"
+  ],
+  "Madawc's Ire": [
+    "3막동상",
+    "마도크동상",
+    "마도크의동상"
+  ],
+  "Bul-Kathos' Nightmare": [
+    "4막동상",
+    "불카토스동상"
+  ],
+  "Worusk's End": [
+    "5막동상",
+    "워루스크동상"
+  ],
+  "Ars Dul'Mephistos": [
+    "둘메피",
+    "둘메피스토스"
+  ],
+  "Hellwarden's Will": [
+    "지옥파수꾼",
+    "지옥파수꾼의의지"
+  ],
+  "Ohm Rune": [
+    "오움"
+  ],
+  "Ist Rune": [
+    "이슷"
+  ],
+  "Monarch": [
+    "모너크",
+    "모나크",
+    "모넉"
+  ],
+  "Archon Plate": [
+    "아콘",
+    "아플"
+  ],
+  "Colossus Voulge": [
+    "콜불"
+  ],
+  "Colossus Blade": [
+    "콜블"
+  ],
+  "Thresher": [
+    "쓰레셔"
+  ],
+  "Giant Thresher": [
+    "자쓰",
+    "자이언트쓰레셔"
+  ],
+  "Great Poleaxe": [
+    "그폴"
+  ],
+  "Cryptic Axe": [
+    "크립틱"
+  ],
+  "Berserker Axe": [
+    "버서커"
+  ],
+  "Phase Blade": [
+    "페이즈"
+  ],
+  "Kris": [
+    "크리스"
+  ],
+  "Crystal Sword": [
+    "크소",
+    "크리소드",
+    "크리스소드",
+    "크리스탈소드"
+  ],
+  "Sacred Armor": [
+    "세이크리드아머"
+  ],
+  "Mage Plate": [
+    "메이지플레이트",
+    "메플",
+    "메이지"
+  ],
+  "Um Rune": [
+    "우움",
+    "우움룬"
+  ],
+  "Perfect Amethyst": [
+    "최상자수정",
+    "퍼자수정",
+    "퍼팩트자수정",
+    "퍼펙자수정",
+    "퍼펙트자수정"
+  ],
+  "Perfect Topaz": [
+    "최상토파즈",
+    "퍼토파즈",
+    "퍼팩트토파즈",
+    "퍼펙토파즈",
+    "퍼펙트토파즈"
+  ],
+  "Perfect Ruby": [
+    "최상루비",
+    "퍼루비",
+    "퍼팩트루비",
+    "퍼펙루비",
+    "퍼펙트루비"
+  ],
+  "Perfect Sapphire": [
+    "최상사파이어",
+    "퍼사파",
+    "퍼사파이어",
+    "퍼팩트사파이어",
+    "퍼펙사파이어",
+    "퍼펙트사파이어"
+  ],
+  "Perfect Emerald": [
+    "최상에메랄드",
+    "퍼에메",
+    "퍼에메랄드",
+    "퍼팩트에메랄드",
+    "퍼펙에메랄드",
+    "퍼펙트에메랄드"
+  ],
+  "Perfect Diamond": [
+    "최상급다이아",
+    "최상다이아몬드",
+    "퍼다이아",
+    "퍼다이아몬드",
+    "퍼다이야",
+    "퍼팩트다이아몬드",
+    "퍼펙다이아몬드",
+    "퍼펙트다이아몬드"
+  ],
+  "Perfect Skull": [
+    "최상해골",
+    "퍼팩트해골",
+    "퍼펙트해골",
+    "퍼펙해골",
+    "퍼해골"
+  ]
+}

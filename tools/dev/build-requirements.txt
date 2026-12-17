@@ -1,0 +1,23 @@
+# 설치 파일을 만드는 빌드 전용 가상환경의 부품 (2026-12-17 고정 — 파이썬 3.9.13)
+# 만들기: <파이썬 3.9.13>\python.exe -m venv <폴더>  →  <폴더>\Scripts\python.exe -m pip install -r tools/dev/build-requirements.txt
+# 빌드:   <폴더>\Scripts\python.exe tools/dev/build_exe.py
+pyinstaller==6.19.0
+pyinstaller-hooks-contrib==2026.3
+altgraph==0.17.5
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
+numpy==2.0.2
+opencv-python-headless==5.0.0.93
+pillow==11.3.0
+winsdk==1.0.0b10
+onnxruntime==1.19.2
+coloredlogs==15.0.1
+flatbuffers==25.12.19
+humanfriendly==10.1
+protobuf==6.33.5
+sympy==1.14.0
+mpmath==1.3.0
+packaging==26.0
+importlib-metadata==8.7.1
+zipp==3.23.0
+typing-extensions==4.15.0
