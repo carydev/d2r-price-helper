@@ -6,7 +6,7 @@
        → 툴팁을 읽어 거래 자료(data/history.json)·옵션 범위표(item-stats.json)와 맞춰 보고,
          작은 창에 4가지 분류(싸고/비싸고 · 잘 팔림/잘 안 팔림), 옵션 수치 등급, 실제 낙찰 내역을 보여준다.
 게임 파일·메모리는 건드리지 않는다. 화면만 읽는다. 게임 폴더·모드 폴더도 읽지 않는다(모드 유무와 상관없이 동작).
-게임은 '창 모드' 또는 '창 전체 화면'이어야 창이 위에 보인다.
+게임 그래픽 설정의 창 모드가 '창 모드' 또는 '전체 화면 (창 모드)'여야 창이 위에 보인다 (게임 문자열 Windowed·FullscreenWindowed 그대로).
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -63,6 +63,7 @@ SCAN_STUCK_SEC = 60  # 판독이 이만큼 지나도 안 끝나면 멈춘 것으
 READ_FAIL = "읽는 중 문제가 생겼습니다 · 기록에 남겼습니다 (아이콘 메뉴 → 기록 폴더 열기 → logs)"  # 예외가 났을 때 화면에는 이 말만 보인다 (자세한 것은 로그)
 REFRESH = {"fails": 0, "why": "", "minutes": 0}  # 시세 자동 받기가 연달아 실패한 상태 (알림 영역 아이콘에 보인다)
 RETRY_FIRST, RETRY_MAX = 10, 180  # 시세 받기에 실패하면 다시 시도하기까지 기다리는 분: 10 → 20 → 40 … 최대 180
+RETRY_QUICK = 2  # 첫 실패(막힌 것이 아닐 때)만 이만큼 뒤에 한 번 빨리 다시 — 부팅·절전 직후 인터넷이 늦게 붙는 경우
 WM_HOTKEY = 0x0312
 SHOW_SEC = 15
 HANGUL = re.compile(r"[가-힣]")
@@ -115,7 +116,8 @@ def age_text(minutes):
 def guide_lines(first):
     """안내 창에 쓸 줄들 [(종류, 글)]. 지금 설정·상태를 그대로 반영한다.
     종류: title 제목 · head 구역 제목 · good/bad/off 상태 한 줄(체크·가위표·줄 표식을 그려 붙인다) ·
-          key '단축키<탭>하는 일' · line 보통 글 · item 목록 한 줄(점 표식) · dim 흐린 덧붙임."""
+          key '단축키<탭>하는 일' · line 보통 글 · item 목록 한 줄(점 표식) · dim 흐린 덧붙임 ·
+          more 여기서부터는 '자세히'를 눌러야 보인다 (글은 단추 이름)."""
     k = {kind: v[2] for kind, v in KEYS.items()}
     every = apppaths.auto_update_minutes()
     installed = winstall.is_installed_copy()
@@ -123,6 +125,12 @@ def guide_lines(first):
            ("head", f"준비 상태 · 버전 {apppaths.VERSION}")]
     if ocr.available():
         out.append(("good", "화면 글자 읽기(한국어) 사용 가능"))
+        # 보조 판독(PP-OCR)은 없어도 돌지만 흐린 글자를 덜 읽는다. 백신이 onnxruntime 파일만 지우면 조용히 꺼진다 (2차 리뷰 설치 #11)
+        if pp_ocr_on():
+            out.append(("good", "보조 글자 읽기(PP-OCR) 켜짐"))
+        else:
+            out.append(("off", "보조 글자 읽기(PP-OCR) 꺼짐 · 흐린 글자를 덜 읽습니다\n"
+                               "백신이 프로그램 파일 일부를 지웠을 수 있습니다. 설치 파일로 다시 설치해 보세요"))
     else:
         out.append(("bad", "이 윈도우에 한국어 글자 판독 기능이 없어 아이템을 읽을 수 없습니다\n"
                            "설치: " + ocr.OCR_HELP))
@@ -146,7 +154,15 @@ def guide_lines(first):
             ("key", f"{k['sell_undo']}\t방금 담은 것 빼기"),
             ("key", f"{k['sell_write']}\t담은 것으로 판매글 만들기 (바탕화면에 txt 파일 · 가격 칸은 비워 둡니다)"),
             ("dim", f"시세 창은 {SHOW_SEC}초 뒤 사라집니다. 마우스를 올려 두면 그대로 있고, '고정'을 누르면 닫을 때까지 떠 있습니다"),
-            ("dim", only + "게임은 한국어, 창 모드 또는 전체 창 모드여야 합니다"),
+            ("dim", only + "게임은 한국어, 그래픽 설정의 창 모드가 '창 모드' 또는 '전체 화면 (창 모드)'여야 합니다 ('전체 화면'이면 시세 창이 가려집니다)")]
+    if every:
+        out.append(("dim", f"켜져 있는 동안 {every:g}분마다 카오스큐브에서 최신 거래를 받습니다 (아이콘 메뉴에서 끌 수 있음)"))
+    else:
+        out.append(("dim", "시세 자동 받기가 꺼져 있습니다 (아이콘 메뉴에서 켤 수 있음 · 판매글을 만들 때는 그때 한 번 받습니다)"))
+    # 첫 안내는 쓰는 법·끄는 법까지만 보이고, 나머지(뒤에서 하는 일·저장하는 것·출처·분류 기준·고지)는 '자세히'로 접는다
+    # (2차 리뷰 안내 #19 — 설치 창에서 같은 고지를 이미 보여 준다)
+    out += stop_lines(installed)
+    out += [("more", "자세히 보기 (뒤에서 하는 일 · 저장하는 것 · 출처 · 분류 기준)"),
             ("head", "뒤에서 하는 일")]
     if every:
         out.append(("line", f"켜져 있는 동안 {every:g}분마다 카오스큐브에서 최신 거래를 받아 시세를 다시 계산합니다"))
@@ -163,22 +179,31 @@ def guide_lines(first):
     out += [("head", "알아 두세요"),
             ("item", "화면은 단축키를 누를 때만 읽습니다. 게임 파일·메모리·입력은 건드리지 않습니다"),
             ("item", saved),
-            ("item", "시세: 카오스큐브 '래더 소프트코어 경매' 낙찰가 (스탠다드·하드코어와는 다를 수 있음)"),
+            ("item", f"시세: 카오스큐브({apppaths.SOURCE_SITE}) '래더 소프트코어 경매' 낙찰가 "
+                     "(스탠다드·하드코어와는 다를 수 있음)"),
             ("dim", "카오스큐브는 국내 D2R 아이템 거래 사이트이고, 값에 붙는 CP 는 그 사이트의 거래 단위입니다"),
             ("dim", "분류 기준: 싸다/비싸다 = 가장 최근 낙찰 20건의 가운데 값이 999 CP 이하/초과 · "
                     "잘 팔림 = 최근 14일 낙찰 20건 이상, 또는 5건 이상이면서 올라온 판매 글의 40% 이상이 팔림"),
             ("item", "블리자드 공식 프로그램이 아닙니다 · 계정 제재 여부를 장담할 수 없습니다 · 사용 책임은 사용자에게 있습니다"),
-            ("head", "끄기 · 멈추기" + (" · 지우기" if installed else "")),
-            ("line", "작업 표시줄 오른쪽 아래(시계 옆)의 금색 '시' 아이콘을 우클릭하세요"),
-            ("dim", "아이콘이 안 보이면 그 옆의 ∧ 를 누르면 나옵니다"),
-            ("item", "끄기: 프로그램과 시세 받기가 모두 멈춥니다"
-                     + ("" if not winstall.autostart() else " (윈도우를 다시 켜면 같이 켜기 설정에 따라 또 켜집니다)")
-                     + (f" (다시 켜기: 시작 메뉴 → {apppaths.TITLE})" if installed else "")),
-            ("item", "시세 자동 받기 / 윈도우 켤 때 같이 켜기: 각각 따로 켜고 끌 수 있습니다")]
-    if installed:
-        out.append(("item", f"프로그램 지우기: 그 메뉴에서, 또는 윈도우 설정 → 앱 → {apppaths.TITLE} → 제거"))
+            ("item", f"잘못 읽음·오류 신고: {apppaths.ISSUES.replace('https://', '')} "
+                     "(아이콘 메뉴 → '신고용 기록 모으기'로 만든 파일을 붙여 주세요)")]
     if apppaths.FROZEN:
         out.append(("dim", "함께 들어 있는 오픈소스 부품의 라이선스: 프로그램 폴더의 THIRD_PARTY_NOTICES.txt"))
+    return out
+
+
+def stop_lines(installed):
+    """안내 창의 '끄기 · 멈추기 · 지우기' 구역 (접지 않는 쪽)."""
+    out = [("head", "끄기 · 멈추기" + (" · 지우기" if installed else "")),
+           ("line", "작업 표시줄 오른쪽 아래(시계 옆)의 금색 '시' 아이콘을 우클릭하세요"),
+           ("dim", "아이콘이 안 보이면 그 옆의 ∧ 를 누르면 나옵니다"),
+           ("item", "끄기: 프로그램과 시세 받기가 모두 멈춥니다"
+                    + ("" if not winstall.autostart() else " (윈도우를 다시 켜면 같이 켜기 설정에 따라 또 켜집니다)")
+                    + (f" (다시 켜기: 시작 메뉴 → {apppaths.TITLE})" if installed else "")),
+           ("item", "시세 자동 받기 / 윈도우 켤 때 같이 켜기: 각각 따로 켜고 끌 수 있습니다")]
+    if installed:
+        out.append(("item", f"프로그램 지우기: 그 메뉴에서, 또는 윈도우 설정 → 앱 → {apppaths.TITLE} → 제거 "
+                            "(Windows 10 은 설정 → 앱 → 앱 및 기능)"))
     return out
 
 
@@ -204,6 +229,8 @@ def tray_menu():
     items = [(0, status, False), (0, f"{apppaths.TITLE} {apppaths.VERSION}", False)]
     if apppaths.update_required:
         items.append((0, "이 버전은 더 쓸 수 없습니다 · 새 버전을 받아 주세요", False))
+    if not pp_ocr_on():
+        items.append((0, "보조 글자 읽기(PP-OCR) 꺼짐 · 설치 파일로 다시 설치해 보세요", False))
     items += [None,
              (1, "사용 안내 보기", False),
              (5, f"시세 자동 받기 ({minutes or 30:g}분마다)", bool(apppaths.auto_update_minutes())),
@@ -211,11 +238,73 @@ def tray_menu():
              None,
              (2, "설정 파일 열기 (단축키 바꾸기)", False),
              (3, "기록 폴더 열기", False),
+             (6, "신고용 기록 모으기 (잘못 읽었을 때)", False),
              None]
     if winstall.is_installed_copy():
         items.append((8, "프로그램 지우기 (제거)…", False))
     # 끄기는 이번 한 번만이다: '윈도우 켤 때 같이 켜기'가 켜져 있으면 다음 부팅 때 다시 켜진다
     return items + [(9, "끄기 (시세 받기도 멈춤" + (" · 윈도우를 켜면 다시 켜짐)" if winstall.autostart() else ")"), False)]
+
+
+def _scrub(text):
+    """신고 묶음에 넣을 글에서 이 PC 사용자 이름과 남의 배틀태그를 가린다 (공개 이슈에 붙이는 파일이다)."""
+    for key in ("USERPROFILE", "LOCALAPPDATA", "APPDATA"):
+        v = os.environ.get(key)
+        if v:
+            text = text.replace(v, f"%{key}%").replace(v.replace("\\", "/"), f"%{key}%")
+    user = os.environ.get("USERNAME")
+    if user and len(user) >= 3:
+        text = text.replace(user, "<사용자>")
+    return apppaths.mask_ids(text)
+
+
+def report_bundle(dest=None, captures=10):
+    """'신고용 기록 모으기' (H-04): 최근 로그·최근 판독 기록(툴팁 글·툴팁 그림)·버전·설정을 zip 하나로.
+    전체 화면 캡처(screen.png)는 넣지 않는다 (채팅·다른 창이 보일 수 있다). → 만든 파일"""
+    import platform
+    import zipfile
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = Path(dest) if dest else None
+    if dest is None:
+        import sell
+        dest = sell.desktop()
+    path = dest / f"D2R시세도우미_신고_{stamp}.zip"
+    try:
+        zf = zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED)
+    except OSError:  # 바탕화면에 못 쓰는 PC → 자료 폴더에
+        path = apppaths.DATA / path.name
+        zf = zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED)
+    with zf:
+        info = [f"버전 {apppaths.VERSION}", f"윈도우 {platform.version()} ({platform.release()})",
+                f"화면 {ctypes.windll.user32.GetSystemMetrics(0)}x{ctypes.windll.user32.GetSystemMetrics(1)}",
+                f"PP-OCR {'켜짐' if pp_ocr_on() else '꺼짐'} · 한국어 글자 판독 {'있음' if ocr.available() else '없음'}",
+                f"설치판 {'예' if winstall.is_installed_copy() else '아니오'} · 배율 인식 {ocr.DPI_MODE}"]
+        zf.writestr("정보.txt", "\n".join(info) + "\n")
+        try:
+            zf.writestr("settings.json", _scrub(apppaths.SETTINGS.read_text(encoding="utf-8")))
+        except OSError:
+            pass
+        for log in sorted(apppaths.LOGS.glob("*.log")):
+            try:
+                raw = log.read_bytes()[-300_000:]  # 끝부분만 (최근 일)
+                zf.writestr(f"logs/{log.name}", _scrub(raw.decode("utf-8", "replace")))
+            except OSError:
+                pass
+        dirs = sorted((d for d in CAPTURES.iterdir() if d.is_dir() and STAMP.match(d.name)), reverse=True) \
+            if CAPTURES.is_dir() else []
+        for d in dirs[:captures]:
+            for name in ("ocr.txt", "cursor.txt", "tooltip.png"):  # screen.png(전체 화면)는 넣지 않는다
+                f = d / name
+                if not f.exists():
+                    continue
+                try:
+                    if f.suffix == ".png":
+                        zf.write(f, f"captures/{d.name}/{name}")
+                    else:
+                        zf.writestr(f"captures/{d.name}/{name}", _scrub(f.read_text(encoding="utf-8", errors="replace")))
+                except OSError:
+                    pass
+    return path
 
 
 def open_path(path):
@@ -250,7 +339,8 @@ def _tray_pick(cmd):
     elif cmd == 4:
         on = winstall.autostart(not winstall.autostart())
         events.put(("info", "이제 윈도우를 켜면 같이 켜집니다." if on else
-                    "이제 윈도우를 켜도 같이 켜지지 않습니다.\n(쓰려면 직접 켜야 합니다)"))
+                    "이제 윈도우를 켜도 같이 켜지지 않습니다.\n"
+                    "지금은 그대로 켜져 있고, 다음에 윈도우를 켠 뒤에는 시작 메뉴에서 직접 켜야 합니다"))
     elif cmd == 5:
         import sell
         if apppaths.auto_update_minutes():
@@ -268,6 +358,15 @@ def _tray_pick(cmd):
             apppaths.save_setting("auto_update", True)
             events.put(("info", f"시세 자동 받기를 켰습니다.\n켜져 있는 동안 {apppaths.auto_update_minutes():g}분마다 "
                                 "카오스큐브에서 받아옵니다."))
+    elif cmd == 6:
+        path = report_bundle()
+        try:
+            subprocess.Popen(["explorer.exe", "/select,", str(path)], close_fds=True)
+        except OSError:
+            pass
+        events.put(("info", f"신고용 기록을 만들었습니다: {path.name}\n({path.parent})\n"
+                            "최근 로그와 최근 판독 기록(툴팁 글·그림)만 넣었고, 전체 화면은 넣지 않았습니다.\n"
+                            f"신고하는 곳: {apppaths.ISSUES.replace('https://', '')}"))
     elif cmd == 8:
         subprocess.Popen([sys.executable, "--uninstall"], close_fds=True)
     elif cmd == 9:
@@ -366,7 +465,7 @@ def scan(before=None, after=None):
     예전엔 누를 때마다 전체 화면(약 7MB)을 저장해 222번에 1.5GB가 쌓였다."""
     rect = ocr.game_rect()
     if not rect:
-        return ("게임 창을 찾지 못했습니다.\n게임을 켠 채로, 창 모드 또는 전체 창 모드(창 없는 전체 화면)에서 눌러 주세요.\n"
+        return ("게임 창을 찾지 못했습니다.\n게임을 켠 채로, 그래픽 설정의 창 모드를 '창 모드' 또는 '전체 화면 (창 모드)'로 두고 눌러 주세요.\n"
                 "(전체 화면 독점 모드에서는 화면을 읽지 못할 수 있습니다)"), None
     if rect[2] - rect[0] < 200 or rect[3] - rect[1] < 200:
         return "게임 창이 최소화돼 있습니다.", None
@@ -417,6 +516,14 @@ def note(out, log):
 
 
 USE_REC = rec.ENABLED  # PP-OCR 줄 읽기 (환경 변수 D2R_REC=0 이면 끈다 — 비교 테스트용)
+
+
+def pp_ocr_on():
+    """보조 판독(PP-OCR)이 실제로 켜졌나. 일부러 끈 것(D2R_REC=0)은 고장이 아니므로 켜진 것으로 친다.
+    모델은 시작할 때 한 번 불러 두므로 여기서는 결과만 본다."""
+    return not USE_REC or bool(rec.engines())
+
+
 REF_H = 1440  # 판독 기준 화면 높이: 툴팁 찾기·줄 다시 읽기의 픽셀 숫자는 2560x1440 게임 화면에 맞춰 정했다
 
 
@@ -497,7 +604,8 @@ def _analyze(shot, cx, cy, out, wide=False):
     # 이름이 있을 위쪽 줄과 홈 줄은 한 줄씩 따로 다시 읽어 후보를 늘린다 (2배 확대 좌표 → 원본 좌표)
     alts = []
     for i, (text, _, span) in enumerate(rows):
-        wanted = i < 6 or "있음" in text or "홈" in text
+        # 무형 줄('무형 (수리 불가)')도 다시 읽는다 — 한 벌 판독에서만 보이면 무형을 놓친다 (2차 적대 리뷰 #13)
+        wanted = i < 6 or any(w in text for w in ("있음", "홈", "불가", "수리", "무형", "무명"))
         if not (span and wanted):
             alts.append([])
             continue
@@ -866,22 +974,31 @@ class Guide:
         canvas = tk.Canvas(holder, bg=ui.BG, highlightthickness=0, bd=0)
         inner = tk.Frame(canvas, bg=ui.BG)
         canvas.create_window(0, 0, window=inner, anchor="nw")
+        bar = tk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=bar.set)
+        place, self.detail, self.more_btn = inner, None, None
         for kind, text in guide_lines(first):
             if kind != "key":
                 keys = None  # 단축키 줄이 끝났다
+            if kind == "more":  # 여기서부터는 접어 둔다 (2차 리뷰 안내 #19: 첫 안내가 길다)
+                self.more_btn = ui.button(inner, text + "  ▾", lambda: self.toggle(fit))
+                self.more_btn.label = text
+                self.more_btn.pack(anchor="w", pady=(px(14), 0))
+                place = self.detail = tk.Frame(inner, bg=ui.BG)
+                continue
             if kind == "title":
-                ui.label(inner, text, ui.BIG, ui.INK, True, wrap).pack(anchor="w")
+                ui.label(place, text, ui.BIG, ui.INK, True, wrap).pack(anchor="w")
             elif kind == "head":  # 구역 제목: 위는 넓게, 아래는 좁게 띄워 아래 내용과 한 덩이로 보이게
-                ui.label(inner, text, ui.SMALL, ui.GOLD, True, wrap).pack(anchor="w", pady=(px(14), px(4)))
+                ui.label(place, text, ui.SMALL, ui.GOLD, True, wrap).pack(anchor="w", pady=(px(14), px(4)))
             elif kind in self.MARK:  # 상태 한 줄: 표식만 색을 입히고 글은 보통 색으로
                 name, color, fg = self.MARK[kind]
                 main, _, sub = text.partition("\n")
-                ui.mark_row(inner, main, name, color, wrap, fg, sub.strip() or None).pack(anchor="w", pady=px(1.5))
+                ui.mark_row(place, main, name, color, wrap, fg, sub.strip() or None).pack(anchor="w", pady=px(1.5))
             elif kind == "item":
-                ui.mark_row(inner, text, "dot", ui.INK3, wrap).pack(anchor="w", pady=px(1.5))
+                ui.mark_row(place, text, "dot", ui.INK3, wrap).pack(anchor="w", pady=px(1.5))
             elif kind == "key":  # 이어지는 단축키 줄은 한 표에 넣어 글쇠 칸 너비를 맞춘다
                 if keys is None:
-                    keys = tk.Frame(inner, bg=ui.BG)
+                    keys = tk.Frame(place, bg=ui.BG)
                     keys.pack(anchor="w")
                 combo, _, what = text.partition("\t")
                 at = keys.grid_size()[1]
@@ -890,18 +1007,25 @@ class Guide:
                                                                                 padx=(px(12), 0))
             else:  # line 보통 글 · dim 흐린 덧붙임
                 dim = kind == "dim"
-                ui.label(inner, text, ui.META if dim else ui.SMALL, ui.INK2 if dim else ui.INK, wrap=wrap).pack(
+                ui.label(place, text, ui.META if dim else ui.SMALL, ui.INK2 if dim else ui.INK, wrap=wrap).pack(
                     anchor="w", pady=(px(4 if dim else 1.5), px(0 if dim else 1.5)))
-        inner.update_idletasks()
-        need, room = inner.winfo_reqheight(), int(w.winfo_screenheight() * 0.9) - px(150)  # 150: 제목줄·여백·확인 단추
-        canvas.configure(width=inner.winfo_reqwidth(), height=min(need, max(room, px(200))),
-                         scrollregion=(0, 0, inner.winfo_reqwidth(), need))
+
+        def fit():
+            """펼치고 접을 때마다: 내용 높이에 맞추되 화면보다 커지면 스크롤 (확인 단추는 늘 보인다)."""
+            inner.update_idletasks()
+            need, room = inner.winfo_reqheight(), int(w.winfo_screenheight() * 0.9) - px(150)  # 150: 제목줄·여백·확인 단추
+            canvas.configure(width=inner.winfo_reqwidth(), height=min(need, max(room, px(200))),
+                             scrollregion=(0, 0, inner.winfo_reqwidth(), need))
+            if need > room:
+                bar.pack(side="right", fill="y")
+                w.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+            else:
+                bar.pack_forget()
+                canvas.yview_moveto(0)
+                w.unbind("<MouseWheel>")
+
         canvas.pack(side="left", fill="both", expand=True)
-        if need > room:
-            bar = tk.Scrollbar(holder, orient="vertical", command=canvas.yview)
-            bar.pack(side="right", fill="y")
-            canvas.configure(yscrollcommand=bar.set)
-            w.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        fit()
         ui.button(w, "확인", w.destroy, primary=True).pack(anchor="e", pady=(px(16), 0))
         w.bind("<Return>", lambda _e: w.destroy())
         w.bind("<Escape>", lambda _e: w.destroy())
@@ -913,6 +1037,18 @@ class Guide:
         w.geometry(f"+{x}+{y}")
         w.deiconify()
         w.lift()
+
+    def toggle(self, fit):
+        """'자세히 보기'를 펼치거나 접는다."""
+        if self.detail is None:
+            return
+        if self.detail.winfo_ismapped():
+            self.detail.pack_forget()
+            self.more_btn.config(text=self.more_btn.label + "  ▾")
+        else:
+            self.detail.pack(anchor="w", fill="x")
+            self.more_btn.config(text="접기  ▴")
+        fit()
 
 
 def single_instance():
@@ -930,13 +1066,20 @@ def single_instance():
 
 def refresh_result(ok, why=""):
     """시세 받기 결과를 기록하고 다음에 확인하기까지 기다릴 초를 돌려준다.
-    성공하면 60초. 실패하면 10분 → 20분 → 40분 … 최대 180분으로 늘리고, 이유를 알림 영역 아이콘 설명에 보인다."""
+    성공하면 60초. 실패하면 10분 → 20분 → 40분 … 최대 180분으로 늘리고, 이유를 알림 영역 아이콘 설명에 보인다.
+    다만 첫 실패는 2분 뒤 한 번 빨리 다시 해 본다: 부팅·절전에서 깬 직후에는 인터넷이 아직 안 붙어 실패하기 쉽다
+    (2차 리뷰 실행 #18). 카오스큐브가 막은 것(429·403·401)은 빨리 다시 하지 않는다 (부담을 더 주지 않게)."""
     if ok:
         REFRESH.update(fails=0, why="", minutes=0)
         wait = 60
     else:
         n = REFRESH["fails"] + 1
-        minutes = min(RETRY_FIRST * 2 ** (n - 1), RETRY_MAX)
+        text = str(why)
+        blocked = any(w in text for w in ("429", "403", "401", "막음"))
+        if n == 1 and not blocked:
+            minutes = RETRY_QUICK
+        else:
+            minutes = min(RETRY_FIRST * 2 ** max(0, n - 1 - (0 if blocked else 1)), RETRY_MAX)
         short = (str(why).strip().splitlines() or ["알 수 없음"])[0][:50]
         REFRESH.update(fails=n, why=short, minutes=minutes)
         wait = minutes * 60
@@ -958,6 +1101,11 @@ def updater(job):
     while True:
         wait = 60
         try:
+            if not job and not sell.busy() and sell.old_format():
+                # 거래 자료 형식이 바뀐 새 버전으로 덮어 설치했다 → 받아 둔 거래로 곧바로 다시 계산한다 (인터넷 안 씀).
+                # 자동 받기를 꺼 뒀어도 한다 — 안 하면 다음 받기까지 팝업이 '거래 자료 없음'이다
+                ok, why = sell.refresh(lambda m: None, local=True)
+                apppaths.log(f"거래 자료 형식이 달라 다시 계산: {why if ok else '실패 · ' + why}")
             minutes = apppaths.auto_update_minutes()
             if not minutes and REFRESH["fails"]:  # 자동 받기를 꺼 뒀으면 지난 실패 표시도 치운다
                 refresh_result(True)
@@ -1025,7 +1173,7 @@ def run():
         "이 윈도우에 한국어 글자 판독 기능이 없어 아이템을 읽을 수 없습니다.\n"
         "설치: " + ocr.OCR_HELP]
     apppaths.log(f"켬 (v{apppaths.VERSION}{', 처음' if FIRST_RUN else ''}{', 윈도우 시작과 함께' if AUTOSTARTED else ''}"
-                 f", 시세 자동 받기 {apppaths.auto_update_minutes():g}분)")
+                 f", 시세 자동 받기 {apppaths.auto_update_minutes():g}분, 배율 인식 {ocr.DPI_MODE})")
     if FIRST_RUN:  # 처음: 무엇이 돌고 어떻게 끄는지 안내 창으로 (글자 판독 문제는 그 창에 같이 나온다)
         guide.show(first=True)
         apppaths.set_state("welcomed", apppaths.VERSION)

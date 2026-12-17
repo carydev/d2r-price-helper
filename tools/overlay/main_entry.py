@@ -27,9 +27,16 @@ def main():
             sys.exit(f"모르는 도구: {args[1]}")
         if sys.stdout is None:  # 창 없는 exe 를 출력 연결 없이 부른 경우
             apppaths.setup_logging("tools")
-        apppaths.seed()
+        apppaths.seed(repair=False)  # 깨진 자료 바꾸기는 프로그램을 켤 때만 (2차 리뷰 설치 #14)
         sys.argv = [args[1]] + args[2:]
-        importlib.import_module(args[1]).main()
+        try:
+            importlib.import_module(args[1]).main()
+        except Exception:
+            # 창 없는 exe 는 처리 안 된 오류가 나면 'Unhandled exception' 창을 띄우고 누가 닫을 때까지 안 끝난다
+            # (출력이 숨겨진 채로 부르면 창도 안 보여 프로세스가 그대로 남는다) → 기록만 하고 실패 코드로 끝낸다
+            import traceback
+            traceback.print_exc()
+            sys.exit(1)
         return
     if len(args) >= 2 and args[0] == "--selftest":
         apppaths.setup_logging("selftest")

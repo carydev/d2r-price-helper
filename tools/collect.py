@@ -29,7 +29,8 @@ API = "https://api.chaoscube.co.kr"
 BOARD = "d2-rsrct-laddTrd-SCaucTrd-16"  # 레저렉션 DLC 래더 소프트코어 경매/역경매
 DB_PATH = apppaths.DATA / "chaoscube.sqlite"
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Safari/537.36",
+    # 브라우저 흉내 대신 이 프로그램이라고 밝힌다 (T22·I6 — 2026-12-18 이 이름표로 목록 받기 200 확인)
+    "User-Agent": f"D2RPriceHelper/{apppaths.VERSION} (+https://github.com/carydev/d2r-price-helper)",
     "Accept": "application/json",
     "Referer": "https://www.chaoscube.co.kr/",
 }
@@ -166,7 +167,7 @@ class Collector:
             ids = [a["id"] for a in rows]
             low, top = min(ids), max(top or 0, max(ids))
             now = time.time()
-            stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+            stamp = apppaths.kst_stamp(now)  # 글 시각과 같은 한국 시간 (1차 T1)
             all_known, low_known, newest = True, True, 0
             for a in rows:
                 au = a.get("auctionForArticle") or {}
@@ -274,7 +275,7 @@ def main():
     ap.add_argument("--pages", type=int, default=100, help="이번 실행에서 최대 몇 쪽까지 받을지 (1쪽=30건). 남으면 다음 실행이 이어 받는다")
     ap.add_argument("--start", type=int, default=0, help="시작 페이지")
     ap.add_argument("--delay", type=float, default=1.0, help="요청 간격(초)")
-    ap.add_argument("--board", default=BOARD)
+    ap.add_argument("--board", default=apppaths.board_override() or BOARD)  # update.json 의 "board" 가 있으면 그것
     ap.add_argument("--full", action="store_true", help="이미 받은 구간을 만나도 멈추지 않는다")
     ap.add_argument("--max-age-days", type=float, default=8, help="이보다 오래된 글이 나오면 그 아래 빈 구간은 메우지 않는다")
     args = ap.parse_args()

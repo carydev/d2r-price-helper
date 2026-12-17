@@ -189,10 +189,15 @@ try:
           reg(winstall.UNINSTALL_KEY) is None and reg(winstall.RUN_KEY, apppaths.APP_ID) is None)
     check("바로가기가 없어졌다", not menu.exists() and not desk.exists())
     check("자료 폴더(설정·시세·수집 DB·기록·로그)가 없어졌다", wait(lambda: not DATA.exists(), 20))
-    check(f"프로그램 폴더가 없어졌다 ({time.time() - t0:.0f}초 안에)", wait(lambda: not PROGRAM.exists(), 60))
+    # 돌고 있던 자기 폴더는 지금 못 지우므로 다음 로그인 때 윈도우가 한 번 지운다 (RunOnce — 1차 O-12, 숨은 cmd 되풀이 대신)
+    later = winstall.pending_removal() or ""
+    check(f"프로그램 폴더는 다음 로그인 때 지우도록 예약했다: {later}",
+          later.startswith("cmd.exe /d /c rmdir /s /q ") and os.path.expandvars(later).count(str(PROGRAM)) == 1
+          and "ping" not in later)
     check("바탕화면의 판매글은 남아 있다", post.exists())
     left = [str(p.relative_to(SANDBOX)) for p in SANDBOX.rglob("*") if p.is_file()]
-    check(f"테스트 폴더에 남은 파일: {left}", left == [str(post.relative_to(SANDBOX))])
+    check("테스트 폴더에는 판매글과 지워지기를 기다리는 프로그램 폴더만 남았다",
+          all(x == str(post.relative_to(SANDBOX)) or Path(SANDBOX / x).is_relative_to(PROGRAM) for x in left))
 
     # 8. 설치 창에서 [설치] 단추를 누른 것처럼 (창은 화면 밖에 뜬다. 같은 설치기 코드를 소스로 돌린다)
     import tkinter
@@ -211,19 +216,30 @@ try:
                 time.sleep(0.05)
         except tkinter.TclError:  # 설치가 끝나면 창이 스스로 닫힌다
             pass
-        check(f"설치 창: 처음 설치로 보고, 단추를 누르면 진행을 보여 주다 끝나면 닫힌다 {sorted(shown)}",
+        check("다음 로그인 전에 다시 설치하면 지우기 예약이 풀린다 (새로 깐 프로그램이 지워지지 않게)",
+              winstall.pending_removal() is None)
+        check(f"설치 창: (폴더가 남아 있어도) 처음 설치로 보고, 단추를 누르면 진행을 보여 주다 끝나면 닫힌다 {sorted(shown)}",
               fresh and "설치하는 중…" in shown and "설치가 끝났습니다. 프로그램을 켭니다…" in shown and time.time() < end)
         check("설치 창으로 설치해도 등록되고 프로그램이 켜진다 (처음이라 안내 창)",
               EXE.exists() and winstall.autostart() and menu.exists() and desk.exists()
               and wait(winstall.running, 40) and wait(guide_window, 20))
         code = subprocess.run(reg(winstall.UNINSTALL_KEY, "QuietUninstallString"), env=ENV, cwd=str(SANDBOX), timeout=120).returncode
-        check("다시 제거하면 깨끗이 없어진다",
-              code == 0 and wait(lambda: not PROGRAM.exists() and not DATA.exists() and not procs(), 60)
+        later = winstall.pending_removal()
+        check("다시 제거하면 등록·자료가 없어지고 프로그램 폴더는 지우기 예약",
+              code == 0 and wait(lambda: not DATA.exists() and not procs(), 60) and later
               and reg(winstall.UNINSTALL_KEY) is None and reg(winstall.RUN_KEY, apppaths.APP_ID) is None)
+        # 다음 로그인 흉내: 윈도우는 RunOnce 값을 지운 뒤 명령을 돌린다
+        winstall.cancel_removal()
+        subprocess.run(later, env=ENV, cwd=str(SANDBOX), timeout=120,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        left = [str(p.relative_to(SANDBOX)) for p in SANDBOX.rglob("*") if p.is_file()]
+        check(f"다음 로그인 때(흉내) 프로그램 폴더까지 지워져 판매글만 남는다: {left}",
+              not PROGRAM.exists() and left == [str(post.relative_to(SANDBOX))])
 finally:
     winstall.ask_quit(5)
     winstall.kill_under(SANDBOX)
     winstall.unregister()
+    winstall.cancel_removal()  # 테스트가 남긴 다음 로그인 지우기 예약 (테스트 이름 -test-remove) 도 지운다
     shutil.rmtree(SANDBOX, ignore_errors=True)
 print("통과" if ok else "실패")
 sys.exit(0 if ok else 1)

@@ -222,10 +222,26 @@ TITLES = [
     ("물리오팔맥 1개 ㅍㅍ", ("Opalvein Ring(Physical Damage)", "감정", 1)),
     ("오팔맥 반지", None),
     ("영혼 베이스 4솟 모너크", None),
+    # 2026-12-17 (2차 적대 리뷰 #14, 1차 F-10·F-11, 사이트 사전의 파괴참 영문명 겹침)
+    ("에테 아닌 통찰 쓰레셔", ("Insight", "쓰레셔", 1)), ("통찰용 에테 4솟 쓰레셔", None), ("작업용 4솟 모너크 영혼", None),
+    ("영혼 뼈대", None), ("미사용 통찰 쓰레셔", ("Insight", "쓰레셔", 1)), ("용 아콘 에테", None),
+    ("4굴 1움 1풀룬", None), ("풀룬 2개", ("Pul Rune", "", 2)), ("베르 2알", ("Ber Rune", "", 2)),
+    ("자룬 40EA", ("Jah Rune", "", 40)), ("키셋 공포 열쇠 증오 열쇠 파괴 열쇠", None),
+    ("잠복하는 칠흑의 천공", ("Latent Black Cleft", "감정", 1)), ("새로워진 칠흑의 천공 -65", ("Renewed Black Cleft", "감정", 1)),
+    ("잠복하는 뼈의 분쇄", ("Latent Bone Break", "감정", 1)),
 ]
 for t, want in TITLES:
     got = P.parse(t, _cat, _al)
     check(f"제목 해석: {t}", got == want, got)
+import history as HS  # noqa: E402
+import magic_rare as MR  # noqa: E402
+for t, want in [("공속20 장갑 2자벨", 1), ("2줄레지 부츠 20달려", 1), ("주얼 3장", 1), ("잡주얼 10개", 10), ("스몰참 x3 5올레", 3)]:
+    got = HS.qty_of("magic", t, 1)
+    check(f"매직·레어 수량: {t}", got == want, got)
+for t, want in [("팔라 전투참", ("스킬참", "팔라전투")), ("바바 전투 스킬참", ("스킬참", "바바전투")), ("전투참 팝니다", None),
+                ("네크 소환참 45피", ("스킬참", "네크소환 +피")), ("소환참", None), ("번개참", ("스킬참", "번개"))]:
+    got = MR.classify(t)
+    check(f"스킬참 직업 나눔: {t}", got == want, got)
 t = M.jargon("스몰참", [["최대피해+3"], ["명중률+20"], ["생명력+20"]])
 check("작은 부적 낱말이 거래 쪽과 같음(맥·어레)", t == "작은부적 3맥 20어레 20피", t)
 print(f"{ok}/{n}")

@@ -62,6 +62,8 @@ class Rec:
         so = ort.SessionOptions()
         so.intra_op_num_threads = threads
         so.log_severity_level = 3
+        # 메모리 풀(arena)은 켜 둔다 (2차 리뷰 실행 #17 측정, 2026-12-18): 너비가 제각각인 줄 1,500개를 읽혀도
+        # 처음 100줄에서 +54MB 까지 늘고 그 뒤로는 +2MB 뿐이었다(새는 것 아님). 끄면 +6MB 지만 줄 하나 21ms → 33ms 로 느려진다
         self.sess = ort.InferenceSession(str(path or MODELS / DEFAULT), so, providers=["CPUExecutionProvider"])
         chars = self.sess.get_modelmeta().custom_metadata_map["character"].splitlines()
         self.chars = ["", *chars, " "]  # 0 = CTC 빈칸, 맨 끝 = 띄어쓰기 (PaddleOCR use_space_char)

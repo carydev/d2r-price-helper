@@ -3,6 +3,8 @@
   D2RPriceHelper-Setup.exe                 창을 띄워 설치 (이미 설치돼 있으면 새 버전으로 바꾼다. 설정·자료는 그대로)
   D2RPriceHelper-Setup.exe --silent [--no-launch] [--no-autostart] [--no-desktop]
                                            묻지 않고 설치 (테스트·자동화용). 실패하면 종료 코드 1, 사유는 임시 폴더의 로그
+  D2RPriceHelper-Setup.exe --uninstall [--quiet]
+                                           설치된 것 지우기. 설치된 프로그램 파일이 깨져 윈도우 설정에서 못 지울 때 쓴다
 
 하는 일 (관리자 권한 없이, 지금 사용자에게만)
   1. 켜져 있는 이전 버전을 끈다
@@ -63,6 +65,25 @@ def note(msg):
         pass
 
 
+def payload_info():
+    """묶을 때 적어 둔 버전·파일 개수·크기 (payload.json). 못 읽으면 {}"""
+    try:
+        return json.loads(INFO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def compare_installed(new):
+    """설치된 버전과 이 설치 파일의 버전 비교 → ('none'|'newer'|'same'|'older'|'unknown', 설치된 버전 글)"""
+    if not winstall.installed_exe().exists() or winstall.pending_removal():  # 지우고 로그인 전: 처음 설치로
+        return "none", None
+    have = winstall.installed_version()
+    a, b = apppaths.version_tuple(have), apppaths.version_tuple(new)
+    if not a or not b:
+        return "unknown", have
+    return ("newer" if b > a else "same" if b == a else "older"), have
+
+
 def silent(args):
     if already_running():
         note("다른 설치가 이미 돌고 있어 멈춤")
@@ -71,10 +92,14 @@ def silent(args):
         note("관리자 권한으로 실행됨 (알리기만 하고 설치는 계속)")
     try:
         # 덮어 설치(새 버전)면 사용자가 꺼 둔 자동 시작·바탕화면 바로가기를 되살리지 않는다 (창 설치와 같게)
-        upgrade = winstall.installed_exe().exists()
+        # 지운 뒤 다음 로그인 전이라 폴더만 남아 지워지기를 기다리는 것은 설치돼 있는 것으로 보지 않는다
+        upgrade = winstall.installed_exe().exists() and not winstall.pending_removal()
         auto = "--no-autostart" not in args and (winstall.autostart() if upgrade else True)
         desk = "--no-desktop" not in args and (winstall.shortcuts()[1].exists() if upgrade else True)
-        target = winstall.install(PAYLOAD, auto, desk)
+        info = payload_info()
+        kind, have = compare_installed(info.get("version"))
+        note(f"설치: 버전 {info.get('version', '?')} · 설치돼 있던 것 {have or '없음'} ({kind})")
+        target = winstall.install(PAYLOAD, auto, desk, expect=info)
         if "--no-launch" not in args:
             proc = winstall.launch(target / f"{apppaths.APP}.exe")
             time.sleep(4)  # 창 설치처럼 몇 초 뒤에도 살아 있는지 본다 (백신이 막으면 바로 꺼진다)
@@ -95,12 +120,14 @@ class Window:
 
         import uistyle as ui  # 색·글자 크기·단추 모양 (시세 도우미의 안내 창과 같은 것을 쓴다)
         self.tk, self.ui = tk, ui
+        self.info = info
         self.total = max(int(info.get("bytes") or 1), 1)
         self.done = 0
         self.result = self.error = None
         self.installing = False  # 설치하는 동안에는 창을 닫을 수 없다
         self.proc = None
-        self.upgrade = winstall.installed_exe().exists()
+        self.upgrade = winstall.installed_exe().exists() and not winstall.pending_removal()  # silent() 와 같게
+        kind, have = compare_installed(info.get("version"))
         r = self.root = tk.Tk()
         r.withdraw()  # 숨긴 채 내용을 채우고 자리를 정한 뒤 보여 준다
         r.title(f"{winstall.SHOWN} 설치")
@@ -128,15 +155,24 @@ class Window:
                            "끄려면 아이콘 메뉴 → 설정 파일 열기 → \"captures\" 를 \"off\" 로 바꾸세요"),
                           ("블리자드 공식 프로그램이 아닙니다",
                            "계정 제재 여부를 장담할 수 없습니다 · 사용 책임은 사용자에게 있습니다"),
-                          (f"지울 때: 아이콘 메뉴 → 프로그램 지우기, 또는 윈도우 설정 → 앱 → {apppaths.TITLE} → 제거", None)):
+                          (f"지울 때: 아이콘 메뉴 → 프로그램 지우기, 또는 윈도우 설정 → 앱 → {apppaths.TITLE} → 제거",
+                           "그래도 안 지워지면 이 설치 파일로 다시 설치한 뒤 지우세요 (깨진 프로그램 파일이 새로 바뀝니다)")):
             ui.mark_row(r, text, "dot", ui.INK3, wrap, sub=sub).pack(anchor="w", pady=px(2))
         ui.label(r, "설치 파일을 열 때 Windows 'PC 보호' 창이 뜨면 → '추가 정보' → '실행'을 누르세요",
                  ui.META, ui.INK2, wrap=wrap).pack(anchor="w", pady=(px(6), 0))
         if elevated():
             note("관리자 권한으로 실행됨 (창에 알림)")
             ui.mark_row(r, ADMIN_WARN, "cross", ui.WARN, wrap, fg=ui.WARN).pack(anchor="w", pady=(px(10), 0))
-        if self.upgrade:
-            ui.mark_row(r, "이미 설치돼 있습니다. 새 버전으로 바꾸며, 설정과 받아 둔 거래 자료는 그대로 둡니다.",
+        new = info.get("version", "?")
+        if kind == "older":  # 낮은 버전으로 덮으면 새 형식의 거래 자료를 못 읽을 수 있다 → 그래도 막지는 않고 분명히 알린다
+            ui.mark_row(r, f"더 새로운 버전 {have}이(가) 설치돼 있습니다. 이 설치 파일은 낮은 버전 {new}입니다. "
+                           "바꾸면 이전 버전으로 돌아가며, 설정은 그대로 둡니다.", "cross", ui.WARN, wrap,
+                        fg=ui.WARN).pack(anchor="w", pady=(px(10), 0))
+        elif self.upgrade:
+            what = (f"같은 버전 {new}이(가) 이미 설치돼 있습니다. 다시 설치하며" if kind == "same" else
+                    f"버전 {have} 이(가) 설치돼 있습니다. 새 버전 {new}(으)로 바꾸며" if kind == "newer" and have else
+                    "이미 설치돼 있습니다. 이 설치 파일의 버전으로 바꾸며")
+            ui.mark_row(r, f"{what}, 설정과 받아 둔 거래 자료는 그대로 둡니다.",
                         "check", ui.GOOD, wrap).pack(anchor="w", pady=(px(10), 0))
         self.auto = tk.BooleanVar(value=winstall.autostart() if self.upgrade else True)
         self.desk = tk.BooleanVar(value=winstall.shortcuts()[1].exists() if self.upgrade else True)
@@ -156,7 +192,9 @@ class Window:
         self.status.pack(side="left")
         self.cancel = ui.button(row, "취소", self.close)
         self.cancel.pack(side="right")
-        self.go = ui.button(row, "새 버전으로 바꾸기" if self.upgrade else "설치", self.start, primary=True)
+        label = {"newer": "새 버전으로 바꾸기", "same": "다시 설치", "older": "낮은 버전으로 바꾸기",
+                 "unknown": "이 버전으로 바꾸기"}.get(kind, "설치")
+        self.go = ui.button(row, label, self.start, primary=True)
         self.go.pack(side="right", padx=(0, px(6)))
         r.bind("<Return>", lambda _e: self.go.invoke())
         r.bind("<Escape>", lambda _e: self.close())
@@ -188,7 +226,8 @@ class Window:
 
     def work(self, auto, desk):
         try:
-            self.result = winstall.install(PAYLOAD, auto, desk, progress=lambda done: setattr(self, "done", done))
+            self.result = winstall.install(PAYLOAD, auto, desk, progress=lambda done: setattr(self, "done", done),
+                                           expect=self.info)
         except Exception as ex:
             note("설치 실패\n" + traceback.format_exc())
             self.error = ex
@@ -204,7 +243,8 @@ class Window:
                 "(작업 관리자에서 D2R 시세 도우미를 끝낸 뒤 다시 해 보세요).\n"
                 "이전 버전이 있으면 그대로 두었습니다.")
             ctypes.windll.user32.MessageBoxW(None, f"설치하지 못했습니다.\n\n{why}\n\n"
-                                             f"잠시 뒤 다시 시도해 주세요. 문의할 때는 아래 설치 기록 파일을 함께 보내 주세요:\n{LOG}",
+                                             f"잠시 뒤 다시 시도해 주세요. 문의할 때는 아래 설치 기록 파일을 함께 보내 주세요:\n{LOG}\n\n"
+                                             f"문의하는 곳: {apppaths.ISSUES.replace('https://', '')}",
                                              f"{winstall.SHOWN} 설치", 0x10)
             self.error = None
             self.ui.enable(self.go, True)
@@ -242,6 +282,8 @@ class Window:
 
 def main():
     args = sys.argv[1:]
+    if "--uninstall" in args:  # 설치된 프로그램 exe 가 깨져 윈도우 설정에서 못 지울 때 (1차 리뷰 I3)
+        sys.exit(winstall.uninstall(quiet="--quiet" in args))
     if "--silent" in args:
         sys.exit(silent(args))
     try:
@@ -252,11 +294,7 @@ def main():
         ctypes.windll.user32.MessageBoxW(None, "설치 창이 이미 열려 있습니다.\n열려 있는 창을 확인해 주세요.",
                                          f"{winstall.SHOWN} 설치", 0x40)
         return
-    try:
-        info = json.loads(INFO.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        info = {}
-    Window(info).run()
+    Window(payload_info()).run()
 
 
 if __name__ == "__main__":

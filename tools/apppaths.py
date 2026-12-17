@@ -3,6 +3,7 @@
 - 개발(소스로 실행): 저장소 폴더를 그대로 쓴다.
 - 배포판(exe): 프로그램에 든 읽기 전용 파일은 RES, 쓰는 파일은 %LOCALAPPDATA%/D2RPriceHelper (HOME).
 """
+import datetime
 import json
 import math
 import os
@@ -24,6 +25,8 @@ VERSION = "0.9.0"
 # 공개 저장소(2026-12-17 사용자가 만듦) 맨 위의 update.json — 새 버전을 릴리스에 올릴 때 그 파일의 latest 를 같이 올린다.
 UPDATE_URL = "https://raw.githubusercontent.com/carydev/d2r-price-helper/main/update.json"
 RELEASES = "https://github.com/carydev/d2r-price-helper/releases/latest"
+ISSUES = "https://github.com/carydev/d2r-price-helper/issues"  # 잘못 읽음·오류 신고 받는 곳 (2차 리뷰 안내 #7·#14)
+SOURCE_SITE = "chaoscube.co.kr"  # 거래 자료 출처 (안내에 사이트 주소를 적는다, H 비교-6)
 UPDATE_EVERY = 24 * 3600
 FROZEN = bool(getattr(sys, "frozen", False))
 # 테스트용: 이 환경 변수에 폴더를 주면 설치 위치·자료 위치·윈도우 등록 이름이 모두 그 안/다른 이름으로 간다 (실제 설치와 안 섞임)
@@ -45,6 +48,8 @@ SEEDED = ("history.json", "chaoscube.sqlite")  # 배포판 첫 실행 때 사용
 
 DEFAULTS = {
     "_도움말": [
+        "이 파일은 메모장으로 고쳐 저장한 뒤 프로그램을 다시 켜면 적용됩니다. 콜론(:) 뒤의 값만 바꾸고 따옴표·쉼표는 그대로 두세요 (true = 켜기, false = 끄기).",
+        "hotkeys 의 이름: price = 시세 보기, sell_add = 판매 목록에 담기, sell_undo = 방금 담은 것 빼기, sell_write = 판매글 만들기.",
         "hotkeys: 조합키(Alt, Ctrl, Shift, Win) + 글쇠. 예: Alt+Q, Ctrl+Shift+F1, F9. 바꾼 뒤 프로그램을 다시 켜야 적용됩니다.",
         "hotkeys_only_in_game: true 면 게임 창이 앞에 있을 때만 단축키가 동작합니다(다른 프로그램의 같은 단축키를 가로채지 않음).",
         "captures: 판독 기록 저장 방식. tooltip = 툴팁 조각만(읽기 실패 때만 전체 화면), full = 항상 전체 화면, off = 저장 안 함.",
@@ -90,7 +95,8 @@ def ro_uri(path):
 
 def _sqlite_ok(path):
     """sqlite 파일이 온전한가: 머리글이 맞고, 머리글이 말하는 크기만큼 파일이 있고, 열어서 목록을 읽을 수 있다.
-    (다른 쪽이 쓰는 중이라 잠긴 것은 깨진 게 아니다)"""
+    '깨짐'은 파일 내용으로 확실할 때만이다. 잠김·백신이 잠깐 쥠·디스크 일시 오류처럼 읽지 못한 것은 깨진 게 아니다
+    (깨졌다고 보면 사용자가 모은 DB를 치우고 처음 자료로 바꾼다 — 2차 리뷰 설치 #14)"""
     try:
         for tail in ("-journal", "-wal"):  # 쓰다 끊긴 흔적: 다음에 열 때 sqlite 가 스스로 되돌린다. 깨졌다고 보면 안 된다
             if path.with_name(path.name + tail).exists():
@@ -98,23 +104,26 @@ def _sqlite_ok(path):
         size = path.stat().st_size
         with open(path, "rb") as f:
             head = f.read(100)
-        if len(head) < 100 or head[:16] != b"SQLite format 3\x00":
-            return False
-        page = int.from_bytes(head[16:18], "big") or 65536
-        pages = int.from_bytes(head[28:32], "big")
-        valid = head[24:28] == head[92:96]  # 머리글의 쪽 수는 이 두 값이 같을 때만 믿을 수 있다
-        if valid and pages and size < pages * page:
-            return False
+    except OSError:
+        return True  # 읽지 못했다 → 알 수 없다. 그대로 둔다 (다음 시작 때 다시 본다)
+    if len(head) < 100 or head[:16] != b"SQLite format 3\x00":
+        return False
+    page = int.from_bytes(head[16:18], "big") or 65536
+    pages = int.from_bytes(head[28:32], "big")
+    valid = head[24:28] == head[92:96]  # 머리글의 쪽 수는 이 두 값이 같을 때만 믿을 수 있다
+    if valid and pages and size < pages * page:
+        return False
+    try:
         db = sqlite3.connect(ro_uri(path), uri=True, timeout=5)
         try:
             db.execute("SELECT count(*) FROM sqlite_master").fetchone()
         finally:
             db.close()
+    except sqlite3.DatabaseError as ex:  # 'file is not a database'·'malformed' 만 깨짐. 잠김·디스크 I/O 오류는 아니다
+        return not any(w in str(ex) for w in ("not a database", "malformed", "corrupt"))
+    except OSError:
         return True
-    except sqlite3.OperationalError as ex:
-        return "locked" in str(ex) or "busy" in str(ex)
-    except (sqlite3.DatabaseError, OSError):
-        return False
+    return True
 
 
 def _json_ok(path):
@@ -128,9 +137,21 @@ def _seeded_ok(path):
     return _sqlite_ok(path) if path.suffix == ".sqlite" else _json_ok(path)
 
 
-def seed():
+def json_format(path):
+    """거래 자료(history.json)의 형식 번호 (맨 앞 몇 글자만 읽는다). 번호가 없으면 1, 못 읽으면 None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            head = f.read(200)
+    except (OSError, ValueError):
+        return None
+    m = re.search(r'"format"\s*:\s*(\d+)', head)
+    return int(m.group(1)) if m else 1
+
+
+def seed(repair=True):
     """쓸 폴더를 만들고, 배포판이면 프로그램에 든 초기 시세·수집 DB를 사용자 폴더에 푼다.
-    이미 있으면 그대로 두되, 잘리거나 깨져 못 읽는 것은 다시 푼다. 풀 때는 옆에 다 쓴 뒤 이름을 바꾼다
+    이미 있으면 그대로 두되, 잘리거나 깨져 못 읽는 것은 다시 푼다(repair — 프로그램을 켤 때만. 30분마다 도는
+    도구 실행이 쓰는 중인 DB를 깨졌다고 보고 바꾸지 않게). 풀 때는 옆에 다 쓴 뒤 이름을 바꾼다
     (도중에 끊겨도 반쪽짜리 파일이 제 이름으로 남지 않는다)."""
     DATA.mkdir(parents=True, exist_ok=True)
     if not FROZEN:
@@ -140,10 +161,15 @@ def seed():
         src, dst = DICT / name, DATA / name
         if not src.exists():
             continue
-        if dst.exists():
-            if _seeded_ok(dst):
+        # 형식이 바뀐 새 버전으로 덮어 설치한 첫 실행: 옛 형식의 거래 자료는 새 팝업이 못 쓴다 → 설치 파일에 든 자료로 바꾼다
+        # (그대로 두면 다시 계산이 끝날 때까지 '거래 자료 없음' — 2차 리뷰 I9). 바꾼 자료는 만든 때 시각이라 곧 새로 받는다
+        stale = repair and name == "history.json" and dst.exists() and json_format(src) not in (None, json_format(dst))
+        if dst.exists() and not stale:
+            if not repair or _seeded_ok(dst):
                 continue
             log(f"처음 자료 {name} 이(가) 깨져 있어 다시 풀어 줍니다")
+        elif stale:
+            log(f"거래 자료 형식이 바뀌어(형식 {json_format(dst)} → {json_format(src)}) 설치 파일에 든 자료로 바꿉니다")
         tmp = dst.with_name(dst.name + ".seeding")
         try:
             shutil.copyfile(src, tmp)
@@ -155,7 +181,7 @@ def seed():
                     os.utime(tmp, (made, made))
                 except (KeyError, ValueError, OSError):
                     pass
-            if dst.exists():  # 깨진 것은 지우지 않고 옆으로 치운다 (잘못 판단했어도 잃지 않게)
+            if dst.exists() and not stale:  # 깨진 것은 지우지 않고 옆으로 치운다 (잘못 판단했어도 잃지 않게)
                 os.replace(dst, dst.with_name(dst.name + ".bad"))
             os.replace(tmp, dst)
         except OSError as ex:
@@ -349,18 +375,28 @@ def hotkeys():
     given = settings().get("hotkeys")
     if not isinstance(given, dict):
         given = {}
-    out, used = {}, set()
-    for kind, default in DEFAULTS["hotkeys"].items():
+    out, used, bad = {}, set(), []
+    for kind, default in DEFAULTS["hotkeys"].items():  # 1) 사용자가 적은 것 중 쓸 수 있는 것부터 자리를 잡는다
         raw = given.get(kind, default)
         hk = parse_hotkey(raw) if isinstance(raw, str) else None
         if hk is None or hk[:2] in used:
-            fallback = parse_hotkey(default)
-            warnings.append(f"설정의 단축키 '{raw}' 를 쓸 수 없어(없는 글쇠이거나 다른 기능과 겹침) {fallback[2]} 로 대신합니다.\n"
-                            f"바꾸려면 settings.json 의 hotkeys → {kind} 를 고치고 프로그램을 다시 켜세요.")
-            hk = fallback
+            bad.append((kind, raw))
+            continue
         used.add(hk[:2])
         out[kind] = hk
-    return out
+    for kind, raw in bad:  # 2) 못 쓰는 것은 기본값으로, 기본값도 이미 쓰였으면 남는 조합으로 (대신한 것끼리 겹치지 않게, H-25)
+        for cand in (DEFAULTS["hotkeys"][kind], *SPARE_HOTKEYS):
+            hk = parse_hotkey(cand)
+            if hk and hk[:2] not in used:
+                break
+        used.add(hk[:2])
+        out[kind] = hk
+        warnings.append(f"설정의 단축키 '{raw}' 를 쓸 수 없어(없는 글쇠이거나 다른 기능과 겹침) {hk[2]} 로 대신합니다.\n"
+                        f"바꾸려면 settings.json 의 hotkeys → {kind} 를 고치고 프로그램을 다시 켜세요.")
+    return {kind: out[kind] for kind in DEFAULTS["hotkeys"]}
+
+
+SPARE_HOTKEYS = ("Alt+Z", "Alt+X", "Alt+C", "Alt+V", "Ctrl+Alt+Q", "Ctrl+Alt+A", "Ctrl+Alt+S", "Ctrl+Alt+D")
 
 
 # 거래 글 제목 속 배틀태그(이름#1234). 남의 아이디(먹튀 고발 글 등)를 팝업·설치 파일에 퍼뜨리지 않게 가린다
@@ -398,8 +434,8 @@ def fatal(msg, ex=None):
         return
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, f"{msg}\n\n자세한 내용은 이 폴더의 logs 안 overlay.log 에 있습니다:\n{HOME}",
-                                         TITLE, 0x10)
+        ctypes.windll.user32.MessageBoxW(None, f"{msg}\n\n자세한 내용은 이 폴더의 logs 안 overlay.log 에 있습니다:\n{HOME}\n\n"
+                                               f"문의·신고: {ISSUES.replace('https://', '')}", TITLE, 0x10)
     except Exception:
         pass
 
@@ -437,6 +473,10 @@ class _RollingLog:
                     pass
                 self.f = None
             return len(s)
+
+    def reconfigure(self, **kw):
+        """도구(collect·history)가 첫 줄에 sys.stdout.reconfigure(utf-8) 를 부른다 — 이 로그는 원래 utf-8 이라 할 일 없음
+        (없으면 창 없는 exe 를 출력 연결 없이 --tool 로 부를 때 바로 죽었다, 12-18 실제 설치 테스트)."""
 
     def flush(self):
         with self.lock:
@@ -484,6 +524,15 @@ _crash_file = None
 
 
 # ---------- 새 버전 알림 (UPDATE_URL 이 비어 있으면 아무것도 하지 않는다) ----------
+KST = datetime.timezone(datetime.timedelta(hours=9), "KST")
+
+
+def kst_stamp(ts=None, fmt="%Y-%m-%dT%H:%M:%S"):
+    """유닉스 시각 → 한국 시간 글자. 카오스큐브 글의 시각이 한국 시간이라, PC 시간대가 한국이 아니어도
+    '최근 14일'·'30일 지난 글' 같은 기간을 맞게 자르려고 (1차 T1)."""
+    return datetime.datetime.fromtimestamp(time.time() if ts is None else ts, KST).strftime(fmt)
+
+
 def version_tuple(text):
     """'0.9.1' → (0, 9, 1). 읽을 수 없으면 None."""
     nums = re.findall(r"\d+", str(text or ""))
@@ -513,6 +562,14 @@ def _apply_update(info):
     mine, floor = version_tuple(VERSION), version_tuple(minimum) if isinstance(minimum, str) else None
     update_required = bool(floor and mine < floor)
     return bool(update_latest and mine < version_tuple(update_latest))
+
+
+def board_override():
+    """새 버전 안내(update.json)에 적힌 거래 게시판 이름 — 카오스큐브가 게시판 주소를 바꿔도 새 버전 없이 따라가게 (O-01).
+    적혀 있지 않거나 모양이 이상하면 None (프로그램에 든 기본 게시판을 쓴다)."""
+    info = state("update_info")
+    board = info.get("board") if isinstance(info, dict) else None
+    return board if isinstance(board, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{3,79}", board) else None
 
 
 def update_check(fetch=None, now=None):

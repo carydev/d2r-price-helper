@@ -60,6 +60,13 @@ try:
     check("단축키 값이 숫자·목록·모르는 글쇠여도 그 항목만 기본값, 맞는 것은 그대로",
           keys["price"][2] == "Alt+Q" and keys["sell_add"][2] == "Ctrl+F2" and keys["sell_undo"][2] == "Alt+S"
           and keys["sell_write"][2] == "Alt+D")
+    cfg, n = load('{"hotkeys": {"price": "Alt+Zzz", "sell_add": "Alt+Q", "sell_undo": "Alt+A"}}')
+    keys = apppaths.hotkeys()
+    combos = [v[:2] for v in keys.values()]
+    check(f"대신 쓰는 기본값이 이미 쓰인 조합이면 남는 조합으로 (서로 겹치지 않음, H-25): "
+          f"{[v[2] for v in keys.values()]}",
+          keys["sell_add"][2] == "Alt+Q" and keys["sell_undo"][2] == "Alt+A" and keys["sell_write"][2] == "Alt+D"
+          and keys["price"][2] not in ("Alt+Q", "Alt+A", "Alt+D") and len(set(combos)) == 4)
     cfg, n = load(json.dumps({"captures": "bogus", "keep_captures": "abc", "keep_failed_screens": True,
                               "auto_update": "yes", "auto_update_minutes": "x", "hotkeys_only_in_game": 1}))
     check(f"형식이 틀린 항목은 모두 기본값 + 항목마다 알림 ({n}개)",
@@ -129,6 +136,38 @@ try:
     apppaths.seed()
     check("저널이 없는 잘린 파일은 다시 풀고, 깨진 것은 .bad 로 옆에 남긴다",
           (dst / "chaoscube.sqlite").read_bytes() == whole and (dst / "chaoscube.sqlite.bad").exists())
+
+    def denied(*a, **k):
+        raise PermissionError(13, "백신이 잠깐 쥐고 있음")
+
+    apppaths.open = denied  # 모듈 안의 open 만 바꾼다
+    try:
+        kept = apppaths._sqlite_ok(dst / "chaoscube.sqlite")
+    finally:
+        del apppaths.open
+    check("읽지 못한 것(백신이 쥠·디스크 일시 오류)은 깨진 것으로 보지 않는다 (2차 리뷰 설치 #14)", kept)
+    (dst / "chaoscube.sqlite").write_bytes(whole[:len(whole) // 3])
+    apppaths.seed(repair=False)
+    check("30분마다 도는 도구 실행은 깨진 DB도 바꾸지 않는다 (바꾸기는 프로그램을 켤 때만)",
+          (dst / "chaoscube.sqlite").stat().st_size == len(whole) // 3)
+    apppaths.seed()
+    (src / "history.json").write_text(json.dumps({"format": 2, "generated": "2026-11-29 01:03", "rows": [9]}),
+                                      encoding="utf-8")
+    old = json.dumps({"format": 1, "generated": "2026-12-01 00:00", "mine": True})
+    (dst / "history.json").write_text(old, encoding="utf-8")
+    for bad in dst.glob("history.json.bad"):
+        bad.unlink()
+    apppaths.seed(repair=False)
+    check("도구 실행은 거래 자료 형식이 달라도 그대로 둔다", (dst / "history.json").read_text(encoding="utf-8") == old)
+    apppaths.seed()
+    got = json.loads((dst / "history.json").read_text(encoding="utf-8"))
+    check("형식이 바뀐 거래 자료는 켤 때 설치 파일에 든 것으로 바꾼다 (2차 리뷰 I9)",
+          got.get("rows") == [9] and not (dst / "history.json.bad").exists()
+          and time.strftime("%Y-%m-%d", time.localtime((dst / "history.json").stat().st_mtime)) == "2026-11-29")
+    same = json.dumps({"format": 2, "generated": "2026-12-02 00:00", "mine": True})
+    (dst / "history.json").write_text(same, encoding="utf-8")
+    apppaths.seed()
+    check("형식이 같으면 그대로 둔다", (dst / "history.json").read_text(encoding="utf-8") == same)
     apppaths.FROZEN = False
 
     # 3. 새 버전 확인
@@ -162,8 +201,15 @@ try:
     answer = {"latest": "0.9.0", "min_supported": "0.8"}
     apppaths.update_check(fetch=fake, now=t0 + 400000)
     check("최신이 지금 판이면 알리지 않고, 요구도 풀린다", not apppaths.update_required and apppaths.update_latest == "0.9.0")
-    check("판 번호 비교", apppaths.version_tuple("v1.10.0") > apppaths.version_tuple("1.9.9")
+    check("버전 번호 비교", apppaths.version_tuple("v1.10.0") > apppaths.version_tuple("1.9.9")
           and apppaths.version_tuple("???") is None)
+    check("안내에 게시판 이름이 없으면 기본 게시판", apppaths.board_override() is None)
+    answer = {"latest": "0.9.0", "board": "d2-rsrct-laddTrd-SCaucTrd-17"}
+    apppaths.update_check(fetch=fake, now=t0 + 600000)
+    check("안내에 게시판 이름이 있으면 그것을 쓴다 (O-01)", apppaths.board_override() == "d2-rsrct-laddTrd-SCaucTrd-17")
+    answer = {"latest": "0.9.0", "board": "../../evil?x=1"}
+    apppaths.update_check(fetch=fake, now=t0 + 800000)
+    check("모양이 이상한 게시판 이름은 쓰지 않는다", apppaths.board_override() is None)
     apppaths.UPDATE_URL = ""
 
     # 4. 시세 받기 실패 → 쉬는 간격
@@ -172,7 +218,11 @@ try:
           [w // 60 for w in waits] == [10, 20, 40, 80, 160, 180, 180] and app.REFRESH["why"] == "HTTP 429: 너무 많은 요청")
     check("메뉴 첫 줄에 실패와 이유가 보인다", "실패" in app.tray_menu()[0][1] and "429" in app.tray_menu()[0][1])
     check("성공하면 처음으로 (60초 뒤 확인)", app.refresh_result(True) == 60 and app.REFRESH["fails"] == 0
-          and app.refresh_result(False, "x") == 600)
+          and app.refresh_result(False, "카오스큐브가 요청을 잠시 막음") == 600)
+    app.refresh_result(True)
+    waits = [app.refresh_result(False, "인터넷 연결 문제") for _ in range(4)]
+    check(f"막힌 게 아닌 첫 실패는 2분 뒤 한 번 빨리, 그다음은 10→20→40분 {[w // 60 for w in waits]} (2차 리뷰 실행 #18)",
+          [w // 60 for w in waits] == [2, 10, 20, 40])
     app.refresh_result(True)
 
     # 5. 팝업 자리

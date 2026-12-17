@@ -44,7 +44,9 @@ import magic_rare as MR
 import prices as P
 import rolls as R
 
-FORMAT = 1  # history.json 형식 번호. 팝업(match.FORMAT)과 다르면 그 파일을 쓰지 않는다 — 형식을 바꾸면 둘 다 올린다
+# history.json 형식 번호. 팝업(match.FORMAT)과 다르면 그 파일을 쓰지 않고, 앱이 받아 둔 거래로 곧바로 다시 계산한다(sell.old_format).
+# 2 (2026-12-17): 스킬참·써클릿·장갑의 전투·소환 계열을 직업별로 나눔(팔라전투·바바전투…), 룬워드 베이스 키를 이름 전체로
+FORMAT = 2
 CHEAP = 999
 RECENT = 20  # 싼지 비싼지는 가장 최근 이만큼의 낙찰로 본다
 GOOD_MIN, GOOD_RATE = 5, 0.40
@@ -72,7 +74,18 @@ def classify(sold_prices, listed, asks=()):
     rate = n / listed
     info = {"n": n, "listed": listed, "rate": round(rate, 2)}
     if n:
-        cheap = statistics.median(sold_prices[:RECENT]) <= CHEAP
+        recent = list(sold_prices[:RECENT])
+        mid = statistics.median(recent)
+        # 가운데 값과 10배 넘게 다른 낙찰(장난 입찰·묶음을 1개로 읽은 글)은 싼지 비싼지 가를 때 뺀다 (1차 F-13).
+        # 두 건뿐이면 어느 쪽이 동떨어진 것인지 모른다 → 엇갈린다고만 적는다
+        if len(recent) >= 3:
+            keep = [p for p in recent if mid / 10 <= p <= mid * 10]
+            if len(keep) < len(recent):
+                info["outliers"] = len(recent) - len(keep)
+                mid = statistics.median(keep)
+        elif len(recent) == 2 and max(recent) > 10 * max(1, min(recent)):
+            info["spread"] = True
+        cheap = mid <= CHEAP
     else:  # 올라왔는데 하나도 안 팔림 → 싼지 비싼지는 올라온 값으로
         info["ask"] = round(statistics.median(list(asks)[:RECENT]))
         cheap = info["ask"] <= CHEAP
@@ -91,11 +104,14 @@ CAT_WORDS = {
 
 
 def qty_of(kind, title, parsed_qty):
-    """장비(유니크·세트·룬워드·흰템)는 '2줄레지'·'공속20 장갑'의 숫자를 수량으로 오인하기 쉽다 → 'N개'라고 적었을 때만."""
+    """장비(유니크·세트·룬워드·흰템)와 매직·레어(kind='magic')는 '2줄레지'·'공속20 장갑'·'3장'의 숫자를 수량으로
+    오인하기 쉽다 → 'N개'(매직·레어는 'x3' 도)라고 적었을 때만 (1차 F-11)."""
     if kind == "misc":
         return parsed_qty
-    m = re.search(r"(\d+)\s*개", title)
-    return int(m.group(1)) if m and 1 <= int(m.group(1)) <= 20 else 1
+    pat = r"(\d+)\s*개|(?<![A-Za-z])[xX×]\s*(\d{1,2})(?!\d)" if kind == "magic" else r"(\d+)\s*개()"
+    m = re.search(pat, title)
+    n = int(m.group(1) or m.group(2)) if m else 1
+    return n if 1 <= n <= 20 else 1
 
 
 def days_before(iso, days):
@@ -151,14 +167,14 @@ def main():
     catalog[P.JUNK_EN] = {"en": P.JUNK_EN, "ko": P.JUNK_KO, "kind": "misc", "string": None}
     db = sqlite3.connect(P.apppaths.ro_uri(db_path), uri=True, timeout=60)
     now = time.time()
-    since = time.strftime(STAMP, time.localtime(now - args.days * 86400))
-    judge_since = time.strftime(STAMP, time.localtime(now - args.judge * 86400))
+    since = P.apppaths.kst_stamp(now - args.days * 86400, STAMP)  # 글 시각이 한국 시간 (1차 T1)
+    judge_since = P.apppaths.kst_stamp(now - args.judge * 86400, STAMP)
     data_to = db.execute("SELECT MAX(end_date) FROM auction WHERE status='COMPLETED_AUCTION'").fetchone()[0]
     # 30일 넘은 것을 세는 기준: PC 시계와 받은 자료의 마지막 시각 중 이른 쪽 (PC 시계가 앞서 있어도 자료를 몽땅 지우지 않게)
     keep_days = max(KEEP_DAYS, args.days)
-    cutoff = min(filter(None, (time.strftime(STAMP, time.localtime(now - keep_days * 86400)),
+    cutoff = min(filter(None, (P.apppaths.kst_stamp(now - keep_days * 86400, STAMP),
                                days_before(data_to, keep_days))))
-    oldest = min(filter(None, (time.strftime(STAMP, time.localtime(now - RARE_MAX_DAYS * 86400)),
+    oldest = min(filter(None, (P.apppaths.kst_stamp(now - RARE_MAX_DAYS * 86400, STAMP),
                                days_before(data_to, RARE_MAX_DAYS))))
     rows = db.execute("SELECT id, title, status, kind, now_price, start_price, end_date FROM auction "
                       "WHERE kind='NORMAL_AUCTION' AND status IN ('COMPLETED_AUCTION','OUT_BID') AND end_date>=? "
@@ -209,10 +225,8 @@ def main():
         else:
             mr = MR.classify(title)
             if mr:
-                m = P.QTY.search(title)
-                qty = int(m.group(1) or m.group(2)) if m else 1
-                if 1 <= qty <= 20:
-                    key, entry = ("magic",) + mr, [when, round(price / qty), P.apppaths.mask_ids(title.strip())[:60], qty, int(sold), None]
+                qty = qty_of("magic", title, 1)
+                key, entry = ("magic",) + mr, [when, round(price / qty), P.apppaths.mask_ids(title.strip())[:60], qty, int(sold), None]
         if key is None:
             continue
         if is_old:

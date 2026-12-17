@@ -73,8 +73,15 @@ def run(age, use):
     began = time.time()
     good, text = sell.write(matcher)
     took = time.time() - began
-    posts = list(tmp.glob("판매글_*.txt"))
-    return good, text, took, posts[0].read_text(encoding="utf-8") if posts else "", len(reads)
+    posts = [p for p in tmp.glob("판매글_*.txt") if not p.stem.endswith("_참고")]
+    refs = list(tmp.glob("판매글_*_참고.txt"))
+    main = posts[0].read_text(encoding="utf-8") if posts else ""
+    if refs:  # 판매글 + 옆의 참고 파일 (붙여 넣을 글에는 참고가 없어야 한다)
+        last_ref.update(main=main, ref=refs[0].read_text(encoding="utf-8"), n=len(posts))
+    return good, text, took, main + "\n" + (refs[0].read_text(encoding="utf-8") if refs else ""), len(reads)
+
+
+last_ref = {}
 
 
 print(f"판매 목록 {len(items)}개 ({past[-1].name})")
@@ -92,6 +99,10 @@ check("'시세보다 싸게' 같은 사실이 아닐 수 있는 말이 없다", 
 check("몇 분 전 시세로 썼는지 글과 팝업에 적었다", "12분 전에 받은 시세로 작성" in post1 and "12분 전에 받은 시세로 작성" in text)
 check("잘 된 것으로 알린다 · 판매 목록을 비웠다", good and sell.load() == [])
 check("다음 번 예상 시간은 바꾸지 않았다 (받고 쓴 경우만 기억)", not sell.TIMING.exists())
+check("판매글 파일에는 [제목]·[본문]만, 최근 낙찰 내역은 옆의 _참고.txt 로 (T21)",
+      last_ref.get("n") == 1 and "최근 낙찰 내역" not in last_ref["main"] and "────" not in last_ref["main"]
+      and "최근 낙찰 내역" in last_ref["ref"] and "12분 전에 받은 시세로 작성" in last_ref["ref"]
+      and "_참고.txt" in text)
 
 print("2) 담을 때와 거래 자료가 그대로 → 다시 읽지 않고 바로 쓴다")
 priced = json.loads(sorted(sell.HISTORY.glob("*.json"))[-1].read_text(encoding="utf-8"))  # 방금 매긴 값
@@ -135,6 +146,23 @@ try:
     check("예상 시간은 그대로다", sell.TIMING.read_text(encoding="utf-8") == before)
 finally:
     sell._refreshing.release()
+
+print("1-1) 만드는 동안 새로 담은 것은 목록에 남긴다 (2차 리뷰 실행 #9)")
+late = {**items[0], "added": "2099-01-01 00:00:00", "title": "만드는 중에 담은 것"}
+real_compose = sell.compose
+
+
+def compose_and_add(use):  # 글을 짜는 사이에 사용자가 하나 더 담은 것처럼
+    sell.save(sell.load() + [late])
+    return real_compose(use)
+
+
+sell.compose = compose_and_add
+good, text, _, _, _ = run(12, items[:2])
+sell.compose = real_compose
+check("이번 글에 넣은 것만 빼고, 그 사이 담은 것은 남긴다",
+      [x["title"] for x in sell.load()] == ["만드는 중에 담은 것"] and "1개는 판매 목록에 남김" in text)
+sell.save([])
 
 print("7) 안내 글")
 quick, wait = sell.started(39, 5, False), sell.started(39, 111, True)
@@ -191,7 +219,7 @@ sell.apppaths.DATA = tmp9 / "data"
 sell.save(items)
 sell.data_age_min = lambda: 12
 good9, text9 = sell.write(matcher)
-saved = list((tmp9 / "data" / "판매글").glob("판매글_*.txt"))
+saved = [q for q in (tmp9 / "data" / "판매글").glob("판매글_*.txt") if not q.stem.endswith("_참고")]
 check("자료 폴더(data/판매글)에 판매글이 생겼다", good9 and len(saved) == 1)
 check("팝업이 바탕화면이 아니라 그 폴더를 알려 준다", "바탕화면" not in text9.splitlines()[1] and "판매글" in text9.splitlines()[1])
 sell.desktop, sell.apppaths.DATA = real_desktop, real_data

@@ -299,17 +299,38 @@ def main():
         items.setdefault(ko, []).append({"kind": "runeword", "id": r["Name"], "en": en_name(r["Name"]), "ko": ko,
                                          "runes": runes, "types": [r[f"itype{i}"] for i in range(1, 7) if r.get(f"itype{i}")],
                                          "lines": build(props)})
+    # 베이스의 필요 능력치·내구도·한손/양손 — 이름이 일부만 읽혔을 때(폴액스 → 액스, 롱소드 → 워 소드)
+    # 툴팁의 숫자로 어느 베이스인지 맞춰 본다 (2026-12-17, 2차 적대 리뷰 #5)
+    bases, dup = {}, set()
+    for fname in ("weapons.txt", "armor.txt"):
+        for w in tab(fname):
+            ko = ko_name(w["code"]) if w.get("code") else None
+            if not ko:
+                continue
+            e = {"str": num(w.get("reqstr")), "dex": num(w.get("reqdex")), "lvl": num(w.get("levelreq")),
+                 "dur": 0 if w.get("nodurability") == "1" else num(w.get("durability"))}
+            if fname == "weapons.txt":
+                two = w.get("2handed") == "1"
+                e["h1"] = not two or w.get("1or2handed") == "1"
+                e["h2"] = two or w.get("1or2handed") == "1"
+            else:
+                e["ac"] = [num(w.get("minac")), num(w.get("maxac"))]
+            if ko in bases and bases[ko] != e:
+                dup.add(ko)
+            bases[ko] = e
+    for ko in dup:  # 같은 한국어 이름에 값이 다른 베이스가 둘 → 숫자로 가르지 않는다
+        del bases[ko]
     nvar = sum(1 for vs in items.values() for it in vs for ln in it["lines"]
                if any(lo != hi for lo, hi in ln.get("v", [])) and not ln.get("note"))
     ver = (ROOT / "build" / "gamedata").stat().st_mtime
     out = {"generated": time.strftime("%Y-%m-%d %H:%M"), "source": "Diablo II Resurrected 3.4.95032 게임 원본 표",
-           "items": items}
+           "items": items, "bases": bases}
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     kinds = {}
     for vs in items.values():
         for it in vs:
             kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
-    print(f"{kinds} · 변동옵 줄 {nvar}개 → {OUT} ({OUT.stat().st_size:,} 바이트)")
+    print(f"{kinds} · 변동옵 줄 {nvar}개 · 베이스 {len(bases)}개 (이름 겹쳐 뺀 것 {len(dup)}) → {OUT} ({OUT.stat().st_size:,} 바이트)")
 
 
 if __name__ == "__main__":

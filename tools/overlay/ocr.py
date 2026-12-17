@@ -17,8 +17,27 @@ from winsdk.windows.security.cryptography import CryptographicBuffer
 OCR_HELP = ("윈도우 설정 → 시간 및 언어 → 언어(및 지역) → 한국어 → 옵션 → '광학 문자 인식' 설치 "
             "→ 설치가 끝나면 이 프로그램을 끄고 다시 켜세요")  # 판독기는 켤 때 한 번만 만든다 (아래 _engine)
 
-ctypes.windll.user32.SetProcessDPIAware()  # 고해상도 배율에서 좌표가 어긋나지 않게
-_engine = OcrEngine.try_create_from_language(Language("ko"))  # 한국어 판독 팩이 없는 윈도우면 None
+def _dpi_aware():
+    """고해상도 배율에서 좌표가 어긋나지 않게: 모니터마다 배율이 다른 PC(노트북 + 외부 모니터 등)에서도
+    커서·창·캡처 좌표가 모두 실제 픽셀이 되도록 '모니터별 배율 인식'을 먼저 시도하고, 안 되면 예전 방식(시스템 배율)으로
+    (1차 리뷰 S4 — 이 PC 는 모니터 하나라 여러 모니터 실기기에서는 아직 확인하지 않았다). → 켠 방식"""
+    u = ctypes.windll.user32
+    try:
+        if u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):  # PER_MONITOR_AWARE_V2 (윈도우 10 1703+)
+            return "모니터별 v2"
+    except AttributeError:
+        pass
+    try:
+        if ctypes.windll.shcore.SetProcessDpiAwareness(2) == 0:  # PROCESS_PER_MONITOR_DPI_AWARE (윈도우 8.1+)
+            return "모니터별"
+    except (AttributeError, OSError):
+        pass
+    u.SetProcessDPIAware()  # 이미 정해져 있으면(실행 파일 설정) 위 둘은 실패하고 이것도 바뀌지 않는다
+    return "시스템"
+
+
+DPI_MODE = _dpi_aware()
+_engine =OcrEngine.try_create_from_language(Language("ko"))  # 한국어 판독 팩이 없는 윈도우면 None
 
 
 def available():

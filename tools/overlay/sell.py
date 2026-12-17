@@ -7,7 +7,8 @@
 
 값은 프로그램이 정하지 않는다 (2026-12-09 사용자 결정: 래더 시즌 초반과 중후반의 시세 차이가 커서
 '보통 가격' 하나를 정할 수 없다). 글의 가격 칸은 비워 두고(____cp) 사용자가 채운다.
-파일 맨 아래 '참고' 칸에 아이템마다 분류(싸고 잘 팔림 등)와 최근 낙찰 몇 건(날짜 · 낙찰가 · 글 제목)을 그대로 적는다.
+옆의 '_참고.txt' 파일에 아이템마다 분류(싸고 잘 팔림 등)와 최근 낙찰 몇 건(날짜 · 낙찰가 · 글 제목)을 그대로 적는다
+(판매글 파일은 통째로 붙여 넣을 수 있게 [제목]·[본문]만).
 """
 import contextlib
 import ctypes
@@ -404,9 +405,41 @@ def stop():
             pass
 
 
-def refresh(progress, quick=False):
+def old_format():
+    """거래 자료(history.json)가 다른 버전의 형식으로 쓰여 있나 (형식을 바꾼 새 버전으로 덮어 설치한 직후).
+    그대로 두면 다음 시세 받기(최대 30분, 자동 받기를 끄면 계속)까지 팝업이 '거래 자료 없음'이다 (2차 적대 리뷰 I9)."""
+    import history as H
+    got = apppaths.json_format(apppaths.DATA / "history.json")
+    return got is not None and got != H.FORMAT
+
+
+RECALC_HOURS = 3  # 새 거래가 없어도 이만큼 지나면 다시 계산한다 ('최근 14일' 같은 기간은 시간이 가면 저절로 바뀐다)
+
+
+def nothing_new(out):
+    """수집 출력의 마지막 '완료: 신규 N, 갱신 M' 이 둘 다 0 인가."""
+    m = re.search(r"완료: 신규 (\d+), 갱신 (\d+)", out or "")
+    return bool(m) and m.group(1) == "0" and m.group(2) == "0"
+
+
+def recent_enough():
+    """거래 자료가 이 버전 형식이고, 계산한 지 RECALC_HOURS 안인가 (그러면 새 거래가 없을 때 다시 계산하지 않아도 된다)."""
+    f = apppaths.DATA / "history.json"
+    if old_format() or not f.exists():
+        return False
+    try:
+        with open(f, encoding="utf-8") as fh:
+            m = re.search(r'"generated"\s*:\s*"([\d-]+ [\d:]+)"', fh.read(300))
+        made = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M"))
+    except (OSError, ValueError, AttributeError):
+        return False
+    return 0 <= time.time() - made < RECALC_HOURS * 3600
+
+
+def refresh(progress, quick=False, local=False):
     """카큐 최신 거래 받기 + 거래 자료 다시 만들기. 실패해도 쌓인 데이터로 글은 쓴다 → (성공 여부, 안내).
-    quick: 판매글을 만들며 받을 때 — 사용자가 기다리고 있으니 짧게 받는다 (밀린 구간은 자동 갱신이 이어 받는다)."""
+    quick: 판매글을 만들며 받을 때 — 사용자가 기다리고 있으니 짧게 받는다 (밀린 구간은 자동 갱신이 이어 받는다).
+    local: 받지 않고 이미 받아 둔 거래로 거래 자료만 다시 계산한다 (자료 형식이 바뀐 새 버전의 첫 실행)."""
     global _proc
     if not _refreshing.acquire(blocking=False):
         return False, "지금 시세를 받는 중이라 가지고 있는 데이터로 작성"
@@ -414,7 +447,7 @@ def refresh(progress, quick=False):
     try:
         env = dict(os.environ, PYTHONUTF8="1")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-        steps = QUICK_REFRESH if quick else REFRESH
+        steps = [["history"]] if local else QUICK_REFRESH if quick else REFRESH
         for i, step in enumerate(steps, 1):
             if _stop.is_set():
                 break
@@ -425,7 +458,7 @@ def refresh(progress, quick=False):
                                      errors="replace", creationflags=flags)
             limit = (QUICK_TIMEOUT if quick else STEP_TIMEOUT).get(step[0], 900)
             try:
-                _, err = _proc.communicate(timeout=limit)
+                out, err = _proc.communicate(timeout=limit)
             except subprocess.TimeoutExpired:
                 _proc.kill()
                 _proc.communicate()
@@ -436,9 +469,17 @@ def refresh(progress, quick=False):
             if _proc.returncode != 0:
                 apppaths.log(f"{step[0]} 실패(종료코드 {_proc.returncode}): {(err or '').strip()[-400:]}")
                 return False, f"{fail_reason(step[0], err)} → 이미 쌓인 데이터로 작성"
+            if step[0] == "collect" and nothing_new(out) and recent_enough():
+                # 새로 받은 글도 바뀐 글도 없다 → 다시 계산해도 같은 결과다. 계산(수십 초)을 건너뛰고 '방금 확인함'만 남긴다 (1차 S8)
+                try:
+                    os.utime(apppaths.DATA / "history.json", None)
+                    apppaths.log("새로 받은 거래가 없어 거래 자료 계산을 건너뜀")
+                    break
+                except OSError:  # 시각을 못 바꾸면 그냥 계산한다 (안 그러면 1분마다 다시 받는다)
+                    pass
         if _stop.is_set():
             return False, "시세 받기를 멈춤 → 이미 쌓인 데이터로 작성"
-        return True, "카오스큐브 최신 거래까지 반영"
+        return True, "받아 둔 거래로 거래 자료를 다시 계산" if local else "카오스큐브 최신 거래까지 반영"
     finally:
         _proc = None
         _refreshing.release()
@@ -538,8 +579,10 @@ def write(matcher, progress=lambda m: None, lock=None):
         fresh.append({**it, **{k: new.get(k) for k in FIELDS}})
     title, body, merged = compose(fresh)
     stamp = time.strftime("%Y%m%d-%H%M%S")  # 초까지: 1분 안에 두 번 만들어도 앞의 글을 덮어쓰지 않는다
-    detail = reference(merged, getattr(matcher, "hist", None)) + [f"({note})"]
-    text = "[제목]\n" + title + "\n\n[본문]\n" + body + "\n".join(detail) + "\n"
+    # 판매글 파일에는 붙여 넣을 [제목]·[본문]만, 최근 낙찰 내역(참고)은 옆 파일로 (참고까지 같이 붙여 넣는 일이 없게 — T21)
+    text = "[제목]\n" + title + "\n\n[본문]\n" + body + "\n"
+    detail = reference(merged, getattr(matcher, "hist", None))
+    ref = "\n".join(detail[2:] + [f"({note})"]) + "\n"  # 앞의 빈 줄 두 개는 한 파일에 이어 쓰던 때의 띄움
     path = desktop() / f"판매글_{stamp}.txt"
     where = "바탕화면"
     try:
@@ -550,14 +593,22 @@ def write(matcher, progress=lambda m: None, lock=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         where = str(path.parent)
+    try:
+        path.with_name(f"판매글_{stamp}_참고.txt").write_text(ref, encoding="utf-8")
+    except OSError as ex:  # 참고는 없어도 판매글은 쓸 수 있다
+        apppaths.log(f"참고 파일을 쓰지 못함: {ex!r}")
     HISTORY.mkdir(parents=True, exist_ok=True)
     (HISTORY / f"{stamp}.json").write_text(json.dumps(fresh, ensure_ascii=False, indent=1), encoding="utf-8")
-    save([])
+    # 이번 글에 들어간 것만 목록에서 뺀다: 만드는 동안 새로 담은 것까지 지우지 않게 (2차 리뷰 실행 #9)
+    used = {(it.get("added"), it.get("title")) for it in items}
+    rest = [x for x in load() if (x.get("added"), x.get("title")) not in used]
+    save(rest)
     took = time.time() - began
     if fetched and ok:  # 다음 번 예상 시간: 자료를 받고 쓴 경우만 기억한다
         TIMING.write_text(json.dumps({"sec": round(took)}), encoding="utf-8")
     how = f"{duration(took)} 걸림" if took >= 1 else "바로 만들었습니다"
+    left = f"만드는 동안 담은 {len(rest)}개는 판매 목록에 남김" if rest else "판매 목록은 비웠습니다"
     return ok, (f"판매글이 완성됐습니다 ({len(items)}개)\n▶ {where} {path.name}\n"
                 f"   {sum(m['n'] for m in merged)}개 · 가격 칸(____)은 직접 채워 주세요 · {how}\n"
-                f"{note} · 판매 목록은 비웠습니다 (아이콘 메뉴 → 기록 폴더 열기 → data/sell_history 에 남겨 둠)\n"
-                "(파일 맨 아래 '최근 낙찰 내역'은 참고용입니다. 글에는 [제목]·[본문]만 붙여 넣으세요)")
+                f"{note} · {left} (아이콘 메뉴 → 기록 폴더 열기 → data/sell_history 에 남겨 둠)\n"
+                f"(최근 낙찰 내역은 옆의 '{path.stem}_참고.txt' 에 따로 있습니다. 판매글 파일은 통째로 붙여 넣어도 됩니다)")

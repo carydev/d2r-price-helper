@@ -29,6 +29,8 @@ CLASS_WORDS = [("소서", "원소", "소소"), ("팔라", "기사"), ("네크", 
                ("드루",), ("어쌔", "암살", "어썌", "어쎄"), ("악술", "악마", "워록", "악사")]
 # 흔한 낱말과 겹쳐 오인되는 별칭 (혼돈 = 스킬 계열, 파괴 = 파괴참·파괴 열쇠)
 ALIAS_BLOCK = {"혼돈", "파괴", "장기", "징표"}
+EN_FIX = {("Latent Bone Break", "잠복하는 칠흑의 천공"): "Latent Black Cleft",  # (사이트 영문명, 한국어 이름) → 바른 영문명
+          ("Renewed Bone Break", "새로워진 칠흑의 천공"): "Renewed Black Cleft"}
 # 종류 이름일 뿐인 사전 항목: 다른 아이템과 같이 나오면 무시 (예: '하이로드 목걸이'의 목걸이)
 PART_WORDS = {"투구": ["투구", "뚜껑", "뚜", "머리", "뚜컹"], "갑옷": ["갑옷", "갑", "갑바", "갑빠"],
               "글러브": ["장갑", "글러브"], "부츠": ["부츠", "신발"], "워록 마법서": ["책", "고문서", "고서", "마법서", "방패"]}  # 워록 보조손은 '방패'라고도 부름
@@ -53,7 +55,8 @@ CIRCLET_AFFIX = re.compile(r"\d\s*(?!솟|소켓|숏|홈|옵|방|내구|개|게|�
 def magic_like(en, title):
     """흰템 이름이지만 제목의 옵션 표기로 보아 매직·레어 거래인가."""
     return bool(NOT_BASE.search(title) or AFFIX.search(title) or (en in CIRCLETS and CIRCLET_AFFIX.search(title)))
-QTY = re.compile(r"(\d+)\s*(?:개|게(?![가-힣])|장|점|ea|셋|세트|묶음|줄)|[xX*]\s*(\d+)")
+# '알'(룬·보석 '베르 2알'), 'EA'·'Ea' 도 수량이다 (2차 적대 리뷰 #14·1차 F-11)
+QTY = re.compile(r"(\d+)\s*(?:개|게(?![가-힣])|장|점|ea|셋|세트|묶음|줄|알(?!리바|두르))|[xX*]\s*(\d+)", re.I)
 QTY_WORDS = {"두개": 2, "두점": 2, "두장": 2, "세개": 3, "세점": 3, "세장": 3, "네개": 4, "다섯개": 5}
 SOCKET = re.compile(r"(\d)\s*(?:솟|소켓|숏|홈|옵)")
 
@@ -113,6 +116,9 @@ def build_catalog():
             continue  # 종류 묶음이라 개별 아이템이 아님
         if rarity == "RUNE_WORD":  # '영혼 - 방패', '영혼 - 검' 은 같은 룬워드
             en, ko = en.split(" - ")[0], ko.split(" - ")[0]
+        # 사이트 사전은 마법 파괴참(칠흑의 천공)을 물리 파괴참(뼈의 분쇄)과 같은 영문명으로 올려 두었다 → 이름이 합쳐져
+        # '잠복하는 칠흑의 천공' 거래가 '잠복하는 뼈의 분쇄'로 셌다 (2026-12-17). 한국어 이름으로 바로잡는다
+        en = EN_FIX.get((en, ko), en)
         aliases = {ko} | {a for a in (it.get("aliasesKo") or []) if a}
         if en.endswith(" Rune") and en[:-5] in RUNES_EN:
             short = ko.replace(" 룬", "")
@@ -170,7 +176,8 @@ def find_items(text, alias_list):
 
 # 묶음·구매 글: '조던 외 10종 일괄', '창고정리', '…등등', '애니참 여러개', '말룬 한개 삽니다'
 # ('외'는 '신발제외' 같은 정상 글이 있어 '외 잡템'·'외 2종'·'외 꽁'처럼 묶음이 분명할 때만. '매입'은 '경매입니다'에 걸려 뺀다)
-BUNDLE = re.compile(r"일괄|등등|창고\s*(정리|대방출)|싹\s*다|여러\s*(개|장)|삽니다|구합니다|구해요"
+# '키셋'·'열쇠 세트' = 공포·증오·파괴 열쇠 한 벌 (한 가지 열쇠 값이 아니다 — 2차 적대 리뷰 #14)
+BUNDLE = re.compile(r"일괄|등등|창고\s*(정리|대방출)|싹\s*다|여러\s*(개|장)|삽니다|구합니다|구해요|키\s*셋|키\s*세트|열쇠\s*(셋|세트)"
                     r"|(?<!제)외(?=\s*(\d+\s*[종개]|잡템|꽁))")
 
 
@@ -185,6 +192,17 @@ def opal(title, catalog):
     if len(hit) != 1:
         return []
     return [en for en, it in catalog.items() if it["kind"] == "unique" and it["ko"].startswith(f"오팔맥 {hit[0]} ")]
+
+
+RUNE_KO = {"엘", "엘드", "티르", "넥", "에드", "이드", "탈", "랄", "오르트", "주울", "앰", "솔", "샤엘", "돌", "헬", "이오", "룸",
+           "코", "팔", "렘", "풀", "움", "말", "이스트", "굴", "벡스", "오움", "로", "수르", "베르", "자", "참", "자드"}
+_RUNE_NUM = re.compile(r"(\d+)\s*(%s)(?:\s*룬)?(?![가-힣])" % "|".join(sorted(RUNE_KO, key=len, reverse=True)))
+
+
+def rune_bundle(title, ko):
+    """'4굴 1움 1풀룬' 처럼 숫자를 붙인 다른 룬 이름이 함께 있는가 (ko: 찾은 룬 이름 '풀 룬')."""
+    me = ko.replace(" 룬", "").replace("룬", "")
+    return any(name != me for _, name in _RUNE_NUM.findall(title))
 
 
 def parse(title, catalog, alias_list):
@@ -209,8 +227,12 @@ def parse(title, catalog, alias_list):
         return None
     if kind == "misc" and MADE_WITH.search(title):
         return None  # 'X작' = X를 박은 장비 거래('퍼다작 유니크 자카룸', '우움작 스쿨더') — 룬·보석 거래가 아니다
-    if kind == "runeword" and re.search(r"룬|베이스|베이(?!비)|재료|만들", title):
-        return None  # '통찰룬셋'(재료 룬 묶음), '영혼 베이스 4솟 모너크'(만들 바탕) — 완성 룬워드 거래가 아니다
+    if kind == "runeword" and re.search(r"룬|베이스|베이(?!비)|재료|만들|작업|뼈대|[가-힣](?<![사전])용(?![가-힣])", title):
+        # '통찰룬셋'(재료 룬 묶음), '영혼 베이스 4솟 모너크'(만들 바탕), '통찰용 에테 4솟 쓰레셔'·'작업용'·'뼈대'
+        # — 완성 룬워드 거래가 아니다 (1차 F-10)
+        return None
+    if kind == "misc" and found[0].endswith(" Rune") and rune_bundle(title, item["ko"]):
+        return None  # '4굴 1움 1풀룬' — 여러 룬을 한 글에 묶어 판 것 (풀 룬 한 개 값이 아니다)
     m = QTY.search(title)
     qty = int(m.group(1) or m.group(2)) if m else 1
     if not m:
@@ -220,7 +242,7 @@ def parse(title, catalog, alias_list):
         return None
     # 유니크 '무형의 날붙이'는 이름에 '무형'이 든다 → 이름을 떼고 본다 (팝업 쪽 match.describe 와 같게)
     eth_title = re.sub(r"무형의\s*날붙이", "", title)
-    eth = bool(re.search(r"에테|에데|무형", eth_title)) and not re.search(r"[노논비]\s*에테|에테\s*(제외|x|X|ㄴ|아님)", eth_title)
+    eth = bool(re.search(r"에테|에데|무형", eth_title)) and not re.search(r"[노논비]\s*에테|에테\s*(제외|x|X|ㄴ|아님|아닌|아니)", eth_title)
     unid = "미확" in title
     prime = "으뜸" in title  # DLC 상위 등급. 값이 크게 달라 따로 집계한다
     sock = SOCKET.search(title)
@@ -231,12 +253,15 @@ def parse(title, catalog, alias_list):
         variant = ""
     elif kind == "base":
         sup = bool(re.search(r"고급|상급|슈페|슈피", title))
+        if re.search(r"(?<![가-힣])(꿈|부|용|뼈|비)(?![가-힣])", title):
+            return None  # 이름이 한 글자인 룬워드('용 아콘 에테' = 아콘 플레이트에 만든 '용')는 사전 이름 찾기에 안 걸린다
         if magic_like(item["en"], title) or not (eth or sup or sockets != "?"):
             return None  # 밑바탕 거래라는 근거가 없음
         variant = f"{'에테' if eth else ''}{'고급' if sup else ''}{sockets + '솟' if sockets != '?' else ''}"
     elif kind == "runeword":
         # 같은 룬워드라도 바탕(에테 쓰레셔 / 콜불 / 모너크)에 따라 값이 다르다
-        base = carrier["ko"].replace(" ", "")[:4] if carrier else ""
+        # 베이스 이름 전체 (네 글자로 자르면 콜로서스 블레이드·소드·불즈가 한 칸이 됐다 — 1차 T9)
+        base = carrier["ko"].replace(" ", "") if carrier else ""
         variant = f"{'에테' if eth else ''}{base}" or "일반"
     else:
         if item["en"] in ("Hellfire Torch",):

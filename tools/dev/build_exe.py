@@ -40,6 +40,10 @@ NAME = apppaths.APP
 SETUP = f"{NAME}-Setup"
 STATIC = ["game-names.json", "dict-fast-item-list.json", "dict-base-items.json", "item-stats.json"]
 PRICES = ["history.json"]  # 4가지 분류 + 실제 낙찰 내역 (2026-12-09부터 옛 시세표 5개 대신)
+# 설치 파일 속 거래 DB 에 있어도 되는 표와 칸 (공개 거래 목록에 보이는 것만 — 글쓴이·입찰자 아이디는 받지 않는다)
+SEED_TABLES = {"auction": sorted(["id", "board", "title", "kind", "status", "start_price", "now_price", "instant_price",
+                                  "bids", "start_date", "end_date", "fetched_at"]),
+               "gap": sorted(["low_id", "run"])}
 FORBIDDEN = ("reddit", "purediablo", "build_mod", "sell_list", "sell_history", "captures", "corpus", ".env", "daily")
 HEAVY = ("matplotlib", "pandas", "scipy", "IPython", "pytest", "curl_cffi", "requests", "PyQt5", "PySide6",
          "sympy", "rapidocr",  # onnxruntime 은 sympy 없이 돈다 (도구 기능에서만 씀). rapidocr 는 모델 받을 때만 썼다
@@ -140,6 +144,12 @@ def make_seed():
     contact = __import__("re").compile(r"01[016789][-. ]?\d{3,4}[-. ]?\d{4}|open\.kakao|오픈\s*(톡|채팅)|카톡\s*[:：]?\s*\w{3,}"
                                        r"|https?://|discord\.gg", __import__("re").I)
     seed = sqlite3.connect(SEED / "chaoscube.sqlite")
+    # 설치 파일에 들어가는 표·칸은 정해 둔 것뿐이어야 한다 (판매자 아이디 같은 칸이 나중에 생겨도 조용히 퍼지지 않게, O-14)
+    shape = {t: sorted(r[1] for r in seed.execute(f"PRAGMA table_info({t})"))
+             for (t,) in seed.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")}
+    if shape != SEED_TABLES:
+        seed.close()
+        sys.exit(f"빌드 멈춤 — 설치 파일에 넣을 거래 DB 의 표·칸이 정해 둔 것과 다르다: {shape} (SEED_TABLES 를 확인할 것)")
     # 배틀태그(남의 아이디 — 먹튀 고발 글 등)는 사본에서 가린다. 덮어 설치는 사용자 DB를 두므로 한 번 퍼지면 못 거둔다
     tagged = [(i, t) for (i, t) in seed.execute("SELECT id, title FROM auction") if t and apppaths.BATTLETAG.search(t)]
     seed.executemany("UPDATE auction SET title = ? WHERE id = ?", [(apppaths.mask_ids(t), i) for i, t in tagged])
@@ -217,6 +227,12 @@ def write_notices(folder):
     unknown = [p for p in packages if p not in NOTICE_DISTS]
     if unknown:
         sys.exit(f"빌드 멈춤 — 라이선스 고지를 정하지 않은 부품이 묶였다: {unknown} (NOTICE_DISTS 또는 HEAVY 에 넣을 것)")
+    # PP-OCR 고지(models/NOTICE.txt)에 적은 onnxruntime 버전이 실제로 묶이는 것과 같아야 한다 (2차 리뷰 설치 #8)
+    ort = md.version("onnxruntime")
+    notice = (ROOT / "tools" / "overlay" / "models" / "NOTICE.txt").read_text(encoding="utf-8")
+    said = re.findall(r"ONNX Runtime (\d+(?:\.\d+)+)", notice)
+    if said != [ort]:
+        sys.exit(f"빌드 멈춤 — models/NOTICE.txt 의 ONNX Runtime 버전 {said} 이(가) 묶이는 {ort} 와 다르다 (고지를 고칠 것)")
     base = Path(sys.base_prefix)
     sections, seen, summary = [], set(), []
 
@@ -321,6 +337,11 @@ def main():
     if bad:  # 내 PC 전용 도구·개인 자료가 섞였다 → 이 설치 파일은 쓰면 안 된다
         exe.unlink()
         sys.exit(f"빌드 멈춤 — 들어가면 안 되는 것이 묶였다: {bad} (설치 파일을 지웠다)")
+    # 받은 사람이 파일이 바뀌지 않았는지 맞춰 볼 수 있게 SHA256 을 적어 둔다 (README·릴리스 본문에 같은 값을 싣는다)
+    import hashlib
+    digest = hashlib.sha256(exe.read_bytes()).hexdigest()
+    (ROOT / "dist" / "SHA256SUMS.txt").write_text(f"{digest}  {exe.name}\n", encoding="utf-8")
+    print(f"SHA256: {digest}  → dist/SHA256SUMS.txt")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import difflib
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -29,6 +30,11 @@ NOT_HANGUL = re.compile(r"[^가-힣]")
 RUNE_NUM = re.compile(r"[^가-힣\d]{0,3}(\d{1,2})\s*[\])〕}]\s*[가-힣]")  # (25) 굴 · [25] 굴 — 개인 모드의 룬 번호
 # 흰템 이름 앞의 품질 낱말 (게임 원본 표기). 베이스 이름을 찾을 때는 뗀다
 QUALITY_WORDS = re.compile(r"고급|질 ?낮은|파손된|손상된|조잡한")
+# 툴팁의 필요 능력치·내구도 줄 (띄어쓰기 없앤 글. '필요 함 55'·'필힘:55'·'필요 빈집: 13' 처럼도 읽힌다)
+REQ_STR = re.compile(r"필요?\W*[힘함]\W*(\d{2,3})(?!\d)")
+REQ_DEX = re.compile(r"필요?\W*[민빈][첩합집칩]\W*(\d{2,3})(?!\d)")
+DUR_LINE = re.compile(r"내구도\W*(\d{1,3})\W*/\W*(\d{1,3})(?!\d)")
+BASE_ROWS = 6      # 베이스 이름은 이름 줄과 그 아래 이 줄 수 안에서만 찾는다 (모드 메모 줄 포함, 저장 캡처 최대 5)
 SHOW_ROWS = 8      # 팝업에 보여 줄 낙찰 내역 줄 수
 SIMILAR = 0.2      # 변동옵 차이가 범위 폭의 이만큼 안이면 '비슷한 옵션'
 STALE_H, OLD_H = 3, 24  # 자료가 이 시간보다 오래되면 경고 / 분류를 '오래된 자료'로 표시
@@ -121,22 +127,28 @@ def fix_digits(s):
 
 
 def quality_of(color):
-    """이름 줄 글자색 → 품질. 화면·투명도에 따라 조금씩 달라 넓게 잡는다."""
+    """이름 줄 글자색 → 품질. 밝기(모니터·감마·HDR·투명도)가 달라도 같게 나오도록 고정 RGB 값이 아니라
+    색끼리의 비율로 가른다 (1차 리뷰 F8 — 저장 캡처 색을 ±7~12% 밝기로 흔들어도 같은 품질: t_colors.py)."""
     if not color:
         return None
-    r, g, b = color
-    if g > 160 and r < 90 and b < 90:
+    r, g, b = (float(v) for v in color)
+    top = max(r, g, b)
+    if top < 60:  # 너무 어둡다 (글자가 아니다)
+        return None
+    if g > 120 and g > 1.5 * max(r, b):
         return "set"
-    if b > 170 and r < 160 and g < 160:
+    if b > 140 and b > 1.35 * max(r, g):
         return "magic"
-    if r > 190 and g > 190 and b < 140:
-        return "rare"
-    if r > 190 and 120 < g < 190 and b < 70:
-        return "craft"
-    if max(color) - min(color) < 25:
+    if top - min(r, g, b) < max(20.0, 0.12 * top):
         return "white"  # 흰색(일반) · 회색(무형·홈 있음)
-    if r > g > b and r - b > 35:
-        return "unique"
+    if r > 140 and r >= g >= b:
+        gr, br = g / r, b / r
+        if gr >= 0.96 and br <= 0.65:
+            return "rare"     # 노랑 (255, 255, 100)
+        if br < 0.25 and 0.55 < gr < 0.88:
+            return "craft"    # 주황 (255, 168, 0)
+    if r > g > b and r - b > 0.18 * r:
+        return "unique"       # 금색 (199, 179, 119)
     return None
 
 
@@ -263,6 +275,7 @@ class Matcher:
         """유니크·세트·룬·룬워드·잡템 이름. (점수, 영문명) 또는 None.
         loose: 이름 줄 색이 유니크·세트라 확실할 때. 3글자 이름 한 글자 오타(뼈살점→버살점)도 받는다."""
         best = None
+        runner = {}  # 영문명 → 가장 높은 점수 (1·2등 점수 차를 본다)
         floor = 0.6 if loose else 0.7
         keys = []
         for text in dict.fromkeys(rows):
@@ -288,6 +301,8 @@ class Matcher:
                     if sm.real_quick_ratio() < floor - 0.15 or sm.quick_ratio() < floor - 0.15:
                         continue
                     s = sim(name, key)
+                if s > runner.get(en, 0):
+                    runner[en] = s
                 if best is None or s > best[0] or (s == best[0] and len(name) > len(best[2])):
                     best = (s, en, name)
         need = 0.8 if best and len(best[2]) >= 4 else 0.88
@@ -296,6 +311,12 @@ class Matcher:
         if exact:
             need = 1.0
         if best and best[0] >= need:
+            second = max((s for e, s in runner.items() if e != best[1]
+                          and self.catalog[e]["ko"] != self.catalog[best[1]]["ko"]), default=0)
+            if best[0] < 1.0 and self.catalog[best[1]]["kind"] == "misc" and best[0] - second < 0.05:
+                # 흐리게 읽은 잡템 이름이 두 이름에 거의 똑같이 닮았다 (상급 루비 / 최상급 루비) → 정하지 않는다.
+                # 유니크·세트·룬워드는 옵션 대조로 가른다(show_named 의 rivals) — 1차 F-17
+                return None
             return best[0], best[1]
         if loose:  # 색은 유니크인데 이름이 안 맞으면 일반 기준으로 한 번 더
             return self.find_named(rows)
@@ -403,6 +424,7 @@ class Matcher:
         한국어 매직 이름은 '욕심의 반지'처럼 베이스가 맨 끝에 온다. 그래서 끝이 일치하면 높은 점수,
         중간에만 들어있으면(크리스탈소듸 속 '크리스') 낮은 점수를 줘서 짧은 이름에 잘못 붙지 않게 한다."""
         best = None  # (점수, 이름 길이, 영문명, 줄 번호)
+        self.base_cands = {}  # 영문명 → (점수, 줄 번호): 0.6 이상으로 닮은 베이스들 (숫자로 다시 고를 때 쓴다)
         cands = list(dict.fromkeys(cands))
         # 개인 모드가 베이스 이름 뒤에 붙인 등급 표식(¹ 노멀 ² 익셉 ³ 엘리트). 줄마다 읽힌 것끼리 다수결.
         tiers = {}
@@ -428,7 +450,9 @@ class Matcher:
                 head = key[-4:-2]  # '작은'·'큰'·'거대' 자리 ('큰'은 '는'·'근'으로도 읽힌다)
                 en = ("Grand Charm" if ("거" in head or "대" in head) else
                       "Small Charm" if ("작" in head or head.endswith("은")) else "Large Charm")
-                cand = (0.95, 4, en, i)
+                # 크기 낱말이 깨져 '는·근·은' 한 글자만 남았으면(작은 → 은, 큰 → 는) 크기를 짐작한 것 → '이름 추정' 표시 (1차 F-17)
+                sure = any(c in head for c in "거대작큰")
+                cand = (0.95 if sure else 0.75, 4, en, i)
                 best = max(best, cand) if best else cand
                 continue
             if re.search(r"주[얼일열엄]$", key) and "Jewel" in self.catalog:  # '주얼'은 '주일'로 잘 읽힌다
@@ -458,12 +482,94 @@ class Matcher:
                     # 이름이 흐릿하게 읽혔을 때만: 롱소드¹ 와 룬 소드² 처럼 글자로는 못 가르는 것을 가른다
                     s += 0.04 if self.tier[en] == tiers[i] else -0.04
                 cand = (round(s, 4), len(name), en, i)
+                if s >= 0.6 and s > self.base_cands.get(en, (0,))[0]:
+                    self.base_cands[en] = (s, i)
                 if best is None or cand[:2] > best[:2]:
                     best = cand
         self.base_score = best[0] if best else 0
         if best and best[0] >= 0.66:
             return best[2], best[3]
         return None
+
+    @staticmethod
+    def tooltip_numbers(cands):
+        """툴팁의 필요 힘·필요 민첩·최대 내구도·한손/양손. 한 줄을 여러 번 읽은 값끼리 다수결.
+        → {"str": 55, "dex": 39, "dur": 44, "hands": {1}} (읽은 것만)"""
+        votes = {"str": [], "dex": [], "dur": []}
+        hands = set()
+        for _, t in cands:
+            f = t.replace(" ", "")
+            for k, rx in (("str", REQ_STR), ("dex", REQ_DEX)):
+                m = rx.search(f)
+                if m:
+                    votes[k].append(int(m.group(1)))
+            m = DUR_LINE.search(f)
+            if m:
+                votes["dur"].append(int(m.group(2)))
+            if "한손" in f:
+                hands.add(1)
+            if "양손" in f:
+                hands.add(2)
+        out = {k: max(sorted(set(v)), key=v.count) for k, v in votes.items() if v}
+        if hands:
+            out["hands"] = hands
+        return out
+
+    def base_fit(self, en, nums, eth=False):
+        """툴팁 숫자가 이 베이스의 게임 원본 값과 맞는가 → True(맞음) / False(어긋남) / None(볼 것 없음).
+        필요 힘·민첩은 무형이면 10 낮고, '요구 조건 -X%' 옵션(개인 모드에서는 흰템에도 보인다)이면 둘이 같은 비율로 낮다.
+        최대 내구도는 무형이면 절반+1, 고급·옵션이면 늘 수 있다 → 그런 쪽으로 다른 것은 '모름'으로 둔다."""
+        st = R.bases().get(self.catalog.get(en, {}).get("ko", "").replace(" ", ""))
+        if not st or not nums:
+            return None
+        seen = []
+        lower = {}
+        for k in ("str", "dex"):
+            if k not in nums:
+                continue
+            want, got = st[k], nums[k]
+            if want == 0:
+                seen.append(False)
+                continue
+            rs = [(got + a) / want for a in ((0, 10) if eth else (0,))]  # 무형은 감소한 뒤 10 을 더 뺀다
+            if 1.0 in rs:
+                seen.append(True)
+            elif all(r > 1 for r in rs) or max(rs) < 0.65:  # 요구 조건 감소는 35% 를 넘지 않는다
+                seen.append(False)
+            else:
+                lower[k] = [r for r in rs if 0.65 <= r < 1]
+        if len(lower) == 2:  # 힘·민첩이 둘 다 낮다 → 같은 비율(반올림 감안)이면 '요구 조건 감소', 아니면 다른 베이스
+            tol = max(1.5 / st["str"], 0.03)
+            seen.append(any(abs(a - b) <= tol for a in lower["str"] for b in lower["dex"]))
+        if "hands" in nums and "h1" in st:
+            if (2 in nums["hands"] and not st["h2"]) or (1 in nums["hands"] and not st["h1"]):
+                seen.append(False)
+        if "dur" in nums and st.get("dur"):
+            d, got = st["dur"], nums["dur"]
+            if got == d or (eth and got == d // 2 + 1):
+                seen.append(True)
+            elif got > d * 1.6 + 2:
+                seen.append(False)
+        if False in seen:
+            return False
+        return True if True in seen else None
+
+    def check_base(self, en, i, nums, eth=False):
+        """이름이 일부만 읽혔을 때 숫자로 베이스를 다시 고른다 (폴액스 → '액스', 롱소드 → '워 소드' — 2차 적대 리뷰 #5).
+        → (영문명, 표시) — 표시: None(볼 숫자 없음) / "맞음" / "추정"(숫자가 안 맞는데 대신할 것도 없음) / "숫자"(숫자로 바꿈) / "거절" """
+        fit = self.base_fit(en, nums, eth)
+        if fit is not False:
+            return en, ("맞음" if fit else None)
+        ko = self.catalog[en]["ko"].replace(" ", "")
+        alts = {e for e, (s, j) in self.base_cands.items() if j == i and e != en}
+        alts |= {e for k, e in self.bases if len(k) > len(ko) and k.endswith(ko)}  # 앞 글자를 놓친 긴 이름
+        good = sorted({e for e in alts if self.base_fit(e, nums, eth)})
+        if len(good) == 1:
+            return good[0], "숫자"
+        if good:
+            return en, "거절"
+        # 대신할 베이스도 없다: 숫자를 잘못 읽었을 수 있다 → 이름을 글자 그대로 읽었으면 그대로, 흐리게 읽었으면 추정 표시
+        return en, (None if self.base_score >= 0.9 else "추정")
 
     # ---------- 보여 주기 ----------
     def describe(self, rows, colors, extra=(), alts=None):
@@ -515,7 +621,9 @@ class Matcher:
             # 보관함 룬 칸 이름표를 읽었을 수 있다. 맨 이름은 툴팁 없이 아이콘 글자만 읽힌 경우에만 받는다
             named = None
         plain = {j for j in range(len(rows)) if j < len(colors) and quality_of(colors[j]) == "white"}
-        base = self.find_base(cands, plain)
+        # 베이스 이름은 이름 줄 근처에서만 찾는다. 아래쪽 옵션·안내 줄의 조각('시아 +5' → 패시아, '왼쪽 클릭' → 크리스)이
+        # 베이스로 잡히지 않게 (2차 적대 리뷰 #8)
+        base = self.find_base([(j, t) for j, t in cands if top <= j <= top + BASE_ROWS], plain)
         if named and named[0] < 1.0 and base and self.base_score >= 1.0:
             # 베이스 이름이 글자 그대로 맞았고, 흐리게 맞은 고유 이름이 그 베이스 이름의 일부다
             # ('다이아몬드 보우'를 정확히 읽었는데 보석 '다이아몬드'(0.84)로 나왔다) → 베이스가 맞다
@@ -554,11 +662,19 @@ class Matcher:
                         return self.show_unid(kind, en, found)
                 # 베이스 줄까지 유니크·세트 색인데 고유 이름을 못 읽었다 → 흰템 내역으로 잘못 보여 주지 않는다
                 return self.refuse(f"{kind} 아이템인데 이름을 읽지 못했습니다", body)
-            if i > top and top_q in ("unique", "set") and q in ("white", None):
-                # 금색 이름 줄 아래에 회색 베이스 줄 = 룬워드·유니크인데 이름을 못 읽었다 (흰템이 아니다)
+            if i > top and top_q in ("unique", "set", "craft") and q in ("white", None):
+                # 금색 이름 줄 아래에 회색 베이스 줄 = 룬워드·유니크인데 이름을 못 읽었다 (흰템이 아니다).
+                # 주황 이름 줄도 같다: 개인 모드는 인기 유니크 이름을 주황으로 칠하고, 진짜 크래프트는 베이스 줄도 주황이다
                 return self.refuse("룬워드나 유니크 같은데 이름을 읽지 못했습니다", body)
+            if q in ("unique", "set"):
+                # 베이스 줄이 금색·초록인데 이름 줄 색은 다르게 읽혔다(주황으로 칠한 유니크 이름, 색 오독) → 흰템·매직이 아니다
+                return self.refuse("유니크·세트 같은데 이름을 읽지 못했습니다", body)
             if letters:
                 return self.refuse("룬워드 같은데 이름·룬 조합을 알아보지 못했습니다", body)
+            # 이름이 일부만 읽혔으면 툴팁의 필요 힘·민첩·내구도·한손/양손으로 베이스를 다시 고른다
+            en, how = self.check_base(en, i, self.tooltip_numbers([(j, t) for j, t in cands if j > i]), state["eth"])
+            if how == "거절":
+                return self.refuse("베이스 이름이 일부만 읽혔고 필요 능력치로도 하나로 정하지 못했습니다", body)
             label = self.catalog[en].get("label")
             if q in ("magic", "rare", "craft") or (q is None and BUCKET_OF_LABEL.get(label)):
                 # 이름 모양으로 한 번 더 확인: 매직은 이름 한 줄(접두어 + 베이스 + 접미어), 레어·크래프트는
@@ -566,6 +682,9 @@ class Matcher:
                 shape = "magic" if i == top else "rarelike" if i == top + 1 else None
                 if q == "magic" and shape == "rarelike":
                     return self.refuse("매직(파란색)인데 이름이 레어처럼 두 줄입니다", body)
+                if q == "magic" and shape is None:
+                    # 매직 이름은 맨 위 한 줄이다. 그보다 아래 파란 옵션 줄에서 베이스 이름 조각을 찾은 것 (이름 줄을 못 읽음)
+                    return self.refuse("매직(파란색) 같은데 이름 줄을 읽지 못했습니다", body)
                 if q in ("rare", "craft") and shape == "magic":
                     return self.refuse("레어·크래프트 색인데 이름이 매직처럼 한 줄입니다", body)
                 if q is None and shape:
@@ -582,7 +701,10 @@ class Matcher:
                 if any(re.match(r"^\W*['‘`].+['’`]\W*$", t.strip()) or self._rune_like(t) for t in near):
                     return self.refuse("룬워드 같은데 이름·룬 조합을 알아보지 못했습니다", body)
                 res = self.show_base(en, state)
-            if self.base_score < 0.8:  # 이름이 흐리게 읽혀 비슷한 이름으로 짐작한 경우
+            if how == "숫자":
+                res = res.replace("\n", "  ※ 이름이 일부만 읽혀 필요 능력치로 고름\n", 1)
+            elif how == "추정" or (self.base_score <= 0.8 and how != "맞음"):
+                # 이름이 흐리게 읽혀 비슷한 이름으로 짐작했고 툴팁 숫자로도 확인하지 못한 경우
                 res = res.replace("\n", "  ※ 이름 추정 (흐리게 읽힘)\n", 1)
             return res
         return NO_NAME + "\n(배경이 복잡한 곳의 짧은 회색 이름을 잘 못 읽습니다)\n읽은 글: " + " / ".join(body[:2])
@@ -628,9 +750,14 @@ class Matcher:
             if info.get("ask"):
                 why.append(f"   싼지 비싼지는 안 팔린 글의 시작가로 봄 (가운데 값이 {H.CHEAP} CP 이하면 싸다)")
         elif n < H.HOLD_MIN:
-            why = [f"   최근 {days}일 판매 글 {listed}건 중 {n}건만 팔림{basis}"]
+            why = [f"   최근 {days}일 판매 글 {listed}건 중 {n}건만 팔림{basis} · 건수가 적어 참고만"]
         else:
             why = [f"   최근 {days}일 낙찰 {n}건 · 올라온 판매 글 {listed}건 중 {info['rate']:.0%} 팔림{basis}"]
+        if n:
+            # 무엇과 비교한 분류인지 (2차 적대 리뷰 안내 #3). 가격 하나를 정하지 않으므로 숫자는 기준만 적는다
+            note = (" · 두 낙찰가가 10배 넘게 엇갈림" if info.get("spread") else
+                    f" · 동떨어진 낙찰 {info['outliers']}건은 빼고 봄" if info.get("outliers") else "")
+            why.append(f"   싸다 = 최근 낙찰가의 가운데 값이 {H.CHEAP} CP 이하{note}")
         return [f"▶ {word}"] + why + self.stale_line()
 
     def unsold_block(self, v):
@@ -697,8 +824,7 @@ class Matcher:
 
     def _judge_since(self):
         days = float(self.hist.get("judge_days") or 14)
-        t = datetime.datetime.now() - datetime.timedelta(days=days)
-        return t.strftime("%Y-%m-%dT%H:%M")
+        return apppaths.kst_stamp(time.time() - days * 86400, "%Y-%m-%dT%H:%M")  # 글 시각이 한국 시간 (1차 T1)
 
     # ---------- 유니크·세트·룬워드·잡템 ----------
     def show_named(self, en, body, base, state, top_q, score=1.0):
@@ -729,7 +855,7 @@ class Matcher:
         if kind == "misc":
             want = ""
         elif kind == "runeword":
-            carrier = self.catalog[base[0]]["ko"].replace(" ", "")[:4] if base else ""
+            carrier = self.catalog[base[0]]["ko"].replace(" ", "") if base else ""  # 거래 쪽(prices.parse)과 같이 이름 전체
             want = f"{'에테' if state['eth'] else ''}{carrier}"
             if want not in vs:
                 if state["eth"] and "에테" in vs:
@@ -758,9 +884,15 @@ class Matcher:
             head += f" · {cls}"
         if state["unid"] and kind in ("unique", "set"):
             head += " · 미확인"
-        if score < 1.0 and not res:
-            # 이름이 흐리게 읽혀 비슷한 이름으로 짐작했고, 옵션 대조로도 확인하지 못했다 (옵션 대조가 맞으면 확인된 것)
-            head += "  ※ 이름 추정 (흐리게 읽힘)"
+        rivals = self.rivals(en, kind, state["rows"], res) if score < 1.0 and res else []
+        better = [ko for ko, b in rivals if b]
+        if better:
+            return self.refuse(f"이름은 '{it['ko']}'{josa_ro(it['ko'])} 흐리게 읽혔지만 옵션은 '{better[0]}'에 더 맞습니다", body)
+        rivals = [ko for ko, _ in rivals]
+        if score < 1.0 and (not res or res.get("seen", res["fixed"][0] + res["var"][0]) <= 1 or rivals):
+            # 이름이 흐리게 읽혀 비슷한 이름으로 짐작했고, 옵션 대조로도 확인하지 못했다 — 대조한 줄이 하나뿐이거나,
+            # 이름이 비슷한 다른 아이템도 옵션이 똑같이 맞는다 (잠복하는·새로워진 칠흑의 천공, 서리·돌 보호자 — 2차 적대 리뷰 #6)
+            head += "  ※ 이름 추정 (흐리게 읽힘" + (f" · 비슷한 아이템: {'·'.join(rivals[:3])}" if rivals else "") + ")"
         v = vs.get(want)
         out = [head]
         sv = self.similar_verdict(v, d, mine) if v else None
@@ -787,6 +919,29 @@ class Matcher:
                      "rows": rows[:5], "old": (v or {}).get("old", [])[:3],
                      "mine": {d["lines"][i]["t"]: x for i, x in mine.items()} if d else {}}
         return "\n".join(out)
+
+    def rivals(self, en, kind, rows, res):
+        """이름이 비슷하고(또는 이 이름을 품고) 툴팁 옵션도 이 아이템만큼 잘 맞는 같은 종류의 다른 아이템.
+        → [(이름, 옵션이 더 잘 맞는가)]. 옵션 표가 같은 형제(잠복하는 칠흑의 천공 / 칠흑의 천공)는 옵션 대조로 가를 수 없다."""
+        mine = NOT_HANGUL.sub("", self.catalog[en]["ko"])
+        my_score = res["fixed"][0] + res["var"][0] - len(res["bad"]) * 0.5
+        out, seen = [], set()
+        for key, e2 in self.names:
+            if e2 == en or self.catalog[e2]["kind"] != kind or self.catalog[e2]["ko"] in seen:
+                continue
+            if mine not in key and key not in mine and sim(key, mine) < 0.6:
+                continue
+            ds = R.defs(self.catalog[e2]["ko"], e2, kind)
+            if not ds:
+                continue
+            d2, r2 = R.pick(ds, rows)
+            if not r2 or not R.verdict(r2)[0]:
+                continue
+            s2 = r2["fixed"][0] + r2["var"][0] - len(r2["bad"]) * 0.5
+            if s2 >= my_score:
+                seen.add(self.catalog[e2]["ko"])
+                out.append((self.catalog[e2]["ko"], s2 > my_score))
+        return out
 
     def roll_lines(self, d, res):
         """옵션 대조 결과 줄들."""
@@ -882,6 +1037,16 @@ class Matcher:
             words.insert(0, BUCKET_WORD[bucket])
         return " ".join(dict.fromkeys(words))
 
+    @staticmethod
+    def tab_class(tab, f):
+        """두 직업이 같이 쓰는 계열(전투: 성기사·야만용사, 소환: 강령술사·드루이드)이면 줄 꼬리 '(성기사 전용)'의 직업을
+        '(팔라)'로 붙인다 — magic_rare 가 직업별로 나눠 센 거래와 맞춘다. 숫자 앞에 붙이면 '팔라 2' = +2 팔라 기술로 읽히므로 괄호."""
+        if tab not in MR.SHARED_TABS:
+            return ""
+        m = re.search(CLASS_RE, f)
+        cls = CLASS_KO[m.group(0)] if m else None
+        return f"({cls})" if cls in MR.SHARED_TABS[tab] else ""
+
     def affix_word(self, bucket, f):
         if "~" in f:
             return None  # 개인 모드의 범위 메모 줄은 내 옵션이 아니다
@@ -891,10 +1056,10 @@ class Matcher:
         if bucket == "스킬참":  # 스킬참은 계열만 보면 되므로 수치를 못 읽어도 된다
             m = re.match(rf"^({TAB_RE})", f)
             if m and not re.match(r"^(냉기|화염|번개|독)저항", f):
-                return f"{TAB_KO[m.group(1)]}스킬참"
+                return f"{TAB_KO[m.group(1)]}스킬참{self.tab_class(TAB_KO[m.group(1)], f)}"
         m = re.match(rf"^({TAB_RE}){NUM}(?!\d)", f)  # 꼬리 '(원소술사 전용)' 허용
         if m:
-            return f"{m.group(2)}{TAB_KO[m.group(1)]}"
+            return f"{m.group(2)}{TAB_KO[m.group(1)]}{self.tab_class(TAB_KO[m.group(1)], f)}"
         for pat, fmt in AFFIXES:
             m = re.match(pat, f)
             if m:
@@ -917,7 +1082,9 @@ class Matcher:
         if bucket == "스킬참" and not (hit and hit[0] == bucket):
             # 스킬참 시세는 계열(혼돈·번개…)로만 모은다. 계열을 못 읽었거나 직업 기술 줄로 읽혔으면
             # '거래 기록 없음'이라고 단정하지 않는다 (2026-12-13 재대조 F10)
-            why = ("직업 기술 줄로 읽혀 계열별 스킬참 거래와 비교할 수 없습니다" if any(v in title for v in CLASS_KO.values())
+            shared = re.search(rf"({'|'.join(MR.SHARED_TABS)})스킬참(?!\()", title)
+            why = (f"'{shared.group(1)} 기술'은 두 직업에 있는데 어느 직업 전용인지 읽지 못했습니다" if shared
+                   else "직업 기술 줄로 읽혀 계열별 스킬참 거래와 비교할 수 없습니다" if any(v in title for v in CLASS_KO.values())
                    else "스킬 계열을 읽지 못해 어느 스킬참인지 모릅니다")
             self.last = {"kind": qname, "ko": it["ko"], "en": en, "variant": None, "cat": "hold", "rows": [],
                          "eth": False, "mine": {}}

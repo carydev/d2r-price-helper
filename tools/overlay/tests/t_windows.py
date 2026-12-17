@@ -90,6 +90,17 @@ try:
     root.update()
     size = snap(guide.win, OUT / "guide.png")
     check(f"안내 창이 그려진다 {size}, 테스트 중에는 화면 밖에 둔다", size[0] > 400 and size[1] > 300 and guide.win.winfo_x() < -1000)
+    check("처음엔 쓰는 법·끄는 법까지만 보이고 나머지는 '자세히 보기'로 접혀 있다 (2차 리뷰 안내 #19)",
+          guide.detail is not None and not guide.detail.winfo_ismapped())
+    h0 = guide.win.winfo_reqheight()
+    guide.more_btn.invoke()
+    root.update()
+    snap(guide.win, OUT / "guide_more.png")
+    check(f"'자세히 보기'를 누르면 펼쳐진다 (창 높이 {h0} → {guide.win.winfo_reqheight()})",
+          guide.detail.winfo_ismapped() and guide.win.winfo_reqheight() > h0)
+    guide.more_btn.invoke()
+    root.update()
+    check("다시 누르면 접힌다", not guide.detail.winfo_ismapped())
     guide.show()  # 다시 열면 앞의 것을 닫고 새로 연다
     root.update()
     check("다시 열어도 창은 하나", len([w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.title() == winstall.SHOWN]) == 1)

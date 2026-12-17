@@ -33,6 +33,17 @@ TABS = {  # 스킬 계열 표기 → 통일 이름 (스킬참·스킬 목걸이�
 }
 TAB_RE = "|".join(sorted(TABS, key=len, reverse=True))
 CLASS_RE = "|".join(sorted(CLASS, key=len, reverse=True))
+# 두 직업에 같은 이름으로 있는 계열 → 직업까지 적힌 글만 센다 ('팔라 전투참'과 '바바 전투참'은 값이 다르다 — 2차 적대 리뷰 #11)
+SHARED_TABS = {"전투": ("팔라", "바바"), "소환": ("네크", "드루")}
+
+
+def with_class(tab, title):
+    """두 직업이 같이 쓰는 계열이면 '팔라전투'처럼 직업을 붙인다. 직업을 못 찾으면 None (어느 쪽인지 모름)."""
+    if tab not in SHARED_TABS:
+        return tab
+    m = re.search(CLASS_RE, title)
+    cls = CLASS[m.group(0)] if m else None
+    return f"{cls}{tab}" if cls in SHARED_TABS[tab] else None
 
 # 숫자+옵션 이름
 TOKENS = {
@@ -117,6 +128,7 @@ def signature(bucket, title, t):
         return " ".join(parts[:2]) if parts else None
     if bucket == "스킬참":
         tab, _ = skill_tab(title)
+        tab = with_class(tab, title) if tab else None
         if not tab:
             return None
         return f"{tab}" + (" +피" if t.get("피", 0) >= 20 else "")
@@ -126,6 +138,7 @@ def signature(bucket, title, t):
     if bucket in ("써클릿", "목걸이"):
         cls, n = class_skill(title)
         tab, tn = skill_tab(title)
+        tab = with_class(tab, title) if tab else None
         parts = []
         if cls and n:
             parts.append(f"{n}{cls}")
@@ -148,6 +161,7 @@ def signature(bucket, title, t):
         return "+".join(parts) + "링" if parts else None
     if bucket == "장갑":
         tab, n = skill_tab(title)
+        tab = with_class(tab, title) if tab else None
         if not tab:
             return None
         return f"{n or ''}{tab}" + (f" {t['공속']}공속" if "공속" in t else "")

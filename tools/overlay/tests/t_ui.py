@@ -30,12 +30,13 @@ sell.TIMING = OUT / "timing.json"
 sell.desktop = lambda: OUT
 
 
-def fake_refresh(progress):
+def fake_refresh(progress, **kw):
     time.sleep(16)
     return True, "카오스큐브 최신 거래까지 반영"
 
 
 sell.refresh = fake_refresh
+sell.data_age_min = lambda: 999  # 자료가 새것이어도 '받는 중' 흐름을 보려고 늘 (가짜로) 받는다 — 그동안 담기가 막히는지
 app.hotkey_thread = lambda: None  # 켜져 있는 오버레이가 단축키를 쥐고 있다
 picks = sys.argv[1:5]
 log = open(OUT / "log.txt", "w", encoding="utf-8")

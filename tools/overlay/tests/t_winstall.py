@@ -142,19 +142,34 @@ try:
         refused = True
     check("나중에 지우기도 거절한다", refused)
 
-    # 5. 실행 중이라 지금 못 지우는 폴더는 프로세스가 끝난 뒤에 지워진다
+    # 5. 실행 중이라 지금 못 지우는 폴더는 다음 로그인 때 지워진다 (RunOnce — 숨은 cmd 가 ping 으로 되풀이하지 않는다, 1차 O-12)
     p = spawn(folder)
     time.sleep(0.5)
     check("실행 중인 exe 가 있으면 폴더가 바로는 안 지워진다", winstall.remove_tree(folder, 1.0) is False and exe.exists())
     winstall.remove_later([folder])
-    time.sleep(2.5)
-    still = folder.exists()
+    cmd = winstall.pending_removal() or ""
+    local_ok = not str(folder).lower().startswith(os.environ["LOCALAPPDATA"].lower()) or "%LOCALAPPDATA%" in cmd
+    check(f"다음 로그인 때 한 번 도는 지우기 명령을 남긴다 (되풀이·ping 없음): {cmd[:60]}…",
+          cmd.startswith("cmd.exe /d /c rmdir /s /q ") and "ping" not in cmd and "for " not in cmd and local_ok)
     p.kill()
-    t0 = time.time()
-    while folder.exists() and time.time() - t0 < 15:
-        time.sleep(0.3)
-    check(f"프로세스가 끝나자 지워진다 (끝나기 전엔 남아 있음: {still}, 끝난 뒤 {time.time() - t0:.1f}초)",
-          still and not folder.exists())
+    p.wait()
+    time.sleep(0.3)
+    subprocess.run(cmd, creationflags=winstall.NO_WINDOW)  # 로그인 때 윈도우가 하는 일을 그대로
+    check("그 명령이 폴더를 지운다", not folder.exists())
+    winstall.cancel_removal()
+    check("예약을 지울 수 있다", winstall.pending_removal() is None)
+
+    # 5-1. 관리자 권한으로 켜진 프로그램(표식을 열 수 없음)도 '켜져 있음'으로 본다 (2차 리뷰 설치 #4)
+    class _SA(ctypes.Structure):
+        _fields_ = [("nLength", ctypes.c_ulong), ("sd", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+    sd = ctypes.c_void_p()
+    ctypes.windll.advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW("D:", 1, ctypes.byref(sd), None)
+    sa = _SA(ctypes.sizeof(_SA), sd, 0)  # 빈 접근 목록 = 아무도 못 연다
+    winstall.k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    locked = winstall.k32.CreateMutexW(ctypes.byref(sa), False, winstall.MUTEX)
+    check("표식을 열 수 없어도(접근 거부) 켜져 있다고 본다", locked and winstall.running())
+    winstall.k32.CloseHandle(locked)
+    check("표식이 없어지면 꺼져 있다", not winstall.running())
 
     # 6. 제거: 켜져 있는 것을 끄고, 등록·자료·프로그램을 모두 지운다
     folder = fake_program()
@@ -167,6 +182,12 @@ try:
     (data / "logs" / "overlay.log").write_text("기록", encoding="utf-8")
     post = winstall.desktop_dir() / "판매글_20261129-0000.txt"
     post.write_text("내가 만든 판매글", encoding="utf-8")
+    inside = data / "data" / "판매글"  # 바탕화면에 못 써서 자료 폴더에 만든 판매글
+    inside.mkdir(parents=True)
+    (inside / "판매글_20261129-0001.txt").write_text("자료 폴더의 판매글", encoding="utf-8")
+    moved_to = winstall.documents_dir() / f"{apppaths.TITLE} 판매글"
+    moved_to.mkdir(parents=True)
+    (moved_to / "판매글_20261129-0001.txt").write_text("지난번에 옮긴 것", encoding="utf-8")
     running = spawn(folder)
     time.sleep(0.5)
     code = winstall.uninstall(quiet=True)
@@ -179,7 +200,23 @@ try:
     check("자료 폴더(설정·시세·기록·로그)가 없어졌다", not data.exists())
     check("프로그램 폴더가 없어졌다", not folder.exists())
     check("바탕화면의 판매글은 남아 있다", post.read_text(encoding="utf-8") == "내가 만든 판매글")
+    check("묻지 않는 제거도 자료 폴더의 판매글은 문서 폴더로 옮긴다 (같은 이름은 덮어쓰지 않음, 2차 리뷰 설치 #3)",
+          (moved_to / "판매글_20261129-0001.txt").read_text(encoding="utf-8") == "지난번에 옮긴 것"
+          and (moved_to / "판매글_20261129-0001 (1).txt").read_text(encoding="utf-8") == "자료 폴더의 판매글")
     check("한 번 더 제거해도 탈이 없다", winstall.uninstall(quiet=True) == 0)
+
+    # 6-1. 끄지 못한 프로그램(관리자 권한 등)이 있으면 지우지 않는다
+    folder = fake_program()
+    winstall.register(folder, autostart_on=True, desktop_on=True)
+    real_ask = winstall.ask_quit
+    winstall.ask_quit = lambda timeout=10.0: not winstall.running()  # 기다리지 않게
+    mutex = winstall.k32.CreateMutexW(None, False, winstall.MUTEX)  # 끝내 달라는 신호에 답하지 않는 프로그램
+    code = winstall.uninstall(quiet=True)
+    winstall.k32.CloseHandle(mutex)
+    check("켜진 채 끄지 못하면 지우지 않고 실패로 끝낸다 (폴더·제거 목록 그대로)",
+          code == 2 and folder.exists() and reg(winstall.UNINSTALL_KEY) is True)
+    winstall.ask_quit = real_ask
+    winstall.uninstall(quiet=True)
 
     # 7. 설치: 옆 폴더에 풀어 바꾼다. 어디서 실패하든 옛 설치가 그대로 남는다
     import tarfile
@@ -252,6 +289,50 @@ try:
           and reg(winstall.RUN_KEY, apppaths.APP_ID) is None and not winstall.shortcuts()[0].exists())
     winstall.install(make_payload("v2b.tar.xz", "v2"), True, True)  # 아래 테스트을 위해 다시 설치
 
+    # 7-1. 풀어 놓은 파일 개수·크기를 묶을 때와 대조한다 (백신이 파일 하나만 지운 경우, 2차 리뷰 설치 #11)
+    good = make_payload("v5.tar.xz", "v5")
+    with tarfile.open(good, "r:xz") as tar:
+        members = [m for m in tar.getmembers() if m.isfile()]
+    real = {"files": len(members), "bytes": sum(m.size for m in members)}
+    try:
+        winstall.install(good, True, True, expect=dict(real, files=real["files"] + 1))
+        err = None
+    except winstall.InstallError as ex:
+        err = str(ex)
+    check("묶을 때보다 파일이 모자라면 실패, 옛 설치(v2)가 그대로", err and "모자랍니다" in err and marker() == "v2"
+          and not leftovers())
+    winstall.install(good, True, True, expect=real)
+    check("개수·크기가 맞으면 설치된다", marker() == "v5")
+
+    # 7-2. 폴더 바꾸기가 실패하면 꺼 두었던 옛 프로그램을 다시 켠다 (2차 리뷰 #12)
+    started, state = [], {"on": True}
+    real_rename, real_launch, real_stop, real_running = (winstall._rename_retry, winstall.launch, winstall.stop_program,
+                                                         winstall.running)
+
+    def no_swap(src, dst, seconds=10.0):
+        if Path(src).name.endswith(".new"):
+            raise OSError("다른 프로그램이 쥐고 있음 흉내")
+        return real_rename(src, dst, 0.5)
+
+    winstall._rename_retry, winstall.launch = no_swap, lambda exe, *a: started.append((Path(exe), a))
+    winstall.stop_program, winstall.running = lambda folder: state.update(on=False), lambda: state["on"]
+    try:
+        winstall.install(make_payload("v6.tar.xz", "v6"), True, True)
+        err = None
+    except winstall.InstallError as ex:
+        err = str(ex)
+    finally:
+        winstall._rename_retry, winstall.launch, winstall.stop_program, winstall.running = (
+            real_rename, real_launch, real_stop, real_running)
+    check(f"옛 설치(v5)로 되돌리고, 켜져 있던 옛 프로그램을 조용히 다시 켠다: {err}",
+          err and "다시 켰습니다" in err and marker() == "v5" and not leftovers()
+          and started == [(winstall.install_dir() / f"{apppaths.APP}.exe", ("--autostart",))])
+
+    # 7-3. 지운 뒤 로그인 전에 다시 깔면, 다음 로그인 때의 지우기 예약을 없앤다 (새로 깐 것을 지우지 않게)
+    winstall.remove_later([winstall.install_dir()])
+    winstall.install(make_payload("v7.tar.xz", "v7"), True, True)
+    check("다시 설치하면 지우기 예약이 없어진다", winstall.pending_removal() is None and marker() == "v7")
+
     (winstall.install_dir().parent / f"{apppaths.APP}.new").mkdir()  # 지난 설치가 남긴 흔적
     winstall.install(make_payload("v4.tar.xz", "v4"), True, True)
     check("지난 설치의 흔적이 있어도 설치된다", marker() == "v4" and not leftovers())
@@ -271,6 +352,7 @@ finally:
         winreg.DeleteKey(HKCU, winstall.UNINSTALL_KEY)
     except OSError:
         pass
+    winstall.cancel_removal()  # 테스트용 지우기 예약이 다음 로그인까지 남지 않게
     winstall.kill_under(SANDBOX)  # 테스트이 도중에 멈췄어도 테스트용 프로세스가 남지 않게
     shutil.rmtree(SANDBOX, ignore_errors=True)
 print("통과" if ok else "실패")

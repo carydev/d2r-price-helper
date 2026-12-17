@@ -49,9 +49,18 @@ def stats():
     m = STATS_FILE.stat().st_mtime if STATS_FILE.exists() else None
     if _cache.get("m") != m:
         _cache["m"] = m
-        _cache["items"] = json.loads(STATS_FILE.read_text(encoding="utf-8"))["items"] if m else {}
+        raw = json.loads(STATS_FILE.read_text(encoding="utf-8")) if m else {}
+        _cache["items"] = raw.get("items", {})
+        _cache["bases"] = {k.replace(" ", ""): v for k, v in raw.get("bases", {}).items()}
         _cache["by_en"] = {it["en"].lower(): it for vs in _cache["items"].values() for it in vs if it.get("en")}
     return _cache["items"]
+
+
+def bases():
+    """{띄어쓰기 없앤 베이스 한글 이름: {str, dex, lvl, dur, h1, h2 | ac}} — 게임 원본의 필요 능력치·내구도·한손/양손.
+    이름이 일부만 읽혔을 때(폴액스 → 액스) 툴팁의 숫자로 어느 베이스인지 맞춰 본다."""
+    stats()
+    return _cache.get("bases", {})
 
 
 def defs(ko=None, en=None, kind=None):
@@ -189,6 +198,18 @@ def fits(line, nums, flat):
     return bool(vals) and check_vals(line, vals)[0]
 
 
+ELEMENT = re.compile(r"냉기|화염|번개|마법(?!아이템)|독(?!과)|물리")
+
+
+def element_clash(template, row):
+    """옵션 문구와 읽은 줄의 원소 낱말(냉기·화염·번개·마법·독·물리)이 엇갈리는가. 글자가 비슷해도 다른 옵션이다
+    ('번개 기술 피해' ≠ '마법 기술 피해', '냉기 피해 X-Y 추가' ≠ '피해 X-Y 추가', '모든 저항' ≠ '냉기 저항').
+    읽은 줄에 원소 낱말이 없으면(오독으로 빠졌을 수 있다) 엇갈림으로 보지 않는다."""
+    a = set(ELEMENT.findall(template.replace(" ", "")))
+    b = set(ELEMENT.findall(row.replace(" ", "")))
+    return bool(b) and not (a & b)
+
+
 def read_lines(d, rows):
     """d: 아이템 정의, rows: 줄마다 판독 후보 목록 [[글, ...], ...] (위 → 아래).
     → {"lines": [{line, row, vals, ok, pct}], "fixed": (찾은 수, 전체), "var": (찾은 수, 전체), "bad": [범위 밖 줄]}"""
@@ -223,6 +244,8 @@ def read_lines(d, rows):
                 s = max(ss)
                 if short and (s < 1.0 or not nums):
                     continue
+                if s < 1.0 and element_clash(line["t"], flat):
+                    continue  # '냉기 피해 10-30 추가'는 '피해 10-30 추가' 줄이 아니다 (보호자의 서리 ↔ 돌 — 2차 적대 리뷰 #6)
                 if need and not nums and s < 0.9:
                     continue  # 수치를 못 읽은 줄은 이름이 거의 같을 때만 (수치 확인 없이 '줄이 있다'만 센다)
                 # 같은 줄을 여러 번 읽은 후보끼리 이름 점수가 같으면 수치가 이 줄의 범위에 맞는 판독을 쓴다

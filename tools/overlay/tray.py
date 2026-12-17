@@ -4,6 +4,7 @@
 """
 import ctypes
 import ctypes.wintypes as wt
+import threading
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -12,7 +13,7 @@ LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 WM_TRAY = 0x8000 + 20  # 아이콘을 누르면 우리 창으로 오는 메시지
 WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
-NIM_ADD, NIM_DELETE = 0, 2
+NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 
 
 class WNDCLASSW(ctypes.Structure):
@@ -81,8 +82,11 @@ class Tray:
         self.add()
 
     def add(self):
-        """아이콘을 알림 영역에 넣는다. 작업 표시줄이 아직 없으면(윈도우가 막 켜진 때) 실패한다 → 나중에 다시 부른다."""
-        self.ok = bool(shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self.nid)))
+        """아이콘을 알림 영역에 넣는다. 작업 표시줄이 아직 없으면(윈도우가 막 켜진 때) 실패한다 → 나중에 다시 부른다.
+        작업 표시줄이 바쁘면 시간 초과로 '실패'를 돌려주고도 실제로는 들어가 있을 때가 있다 (2차 리뷰 실행 #15)
+        → 고치기(NIM_MODIFY)가 되면 이미 들어 있는 것이다 (다시 넣으면 아이콘이 두 개가 되지는 않지만 '실패'로 보인다)."""
+        self.ok = bool(shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self.nid))
+                       or shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(self.nid)))
         return self.ok
 
     def _proc(self, hwnd, msg, wparam, lparam):
@@ -109,8 +113,8 @@ class Tray:
         cmd = user32.TrackPopupMenu(menu, 0x100 | 0x2, pt.x, pt.y, 0, self.hwnd, None)  # 고른 번호를 돌려받는다
         user32.PostMessageW(self.hwnd, 0, 0, 0)
         user32.DestroyMenu(menu)
-        if cmd:
-            self.on_pick(cmd)
+        if cmd:  # 고른 일(파일 열기·등록 바꾸기 등)은 다른 스레드에서: 그동안 이 스레드의 단축키가 멈추지 않게 (1차 T5)
+            threading.Thread(target=self.on_pick, args=(cmd,), daemon=True, name=f"tray-{cmd}").start()
 
     def balloon(self, title, text):
         """아이콘 옆에 알림을 한 번 띄운다 (아이콘이 어디 있는지 알려 주려고). 윈도우 알림 설정에 따라 안 보일 수 있다."""

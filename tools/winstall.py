@@ -25,6 +25,8 @@ SHOWN = TITLE + (" (테스트)" if apppaths.SANDBOX else "")  # 제거 목록·�
 MUTEX = f"Local\\{APP_ID}"          # 켜져 있는 동안 잡고 있는 표식 (중복 실행 방지, 켜져 있는지 확인)
 QUIT_EVENT = f"Local\\{APP_ID}-quit"  # 이 신호를 켜면 켜져 있는 프로그램이 스스로 끝낸다 (설치·제거가 쓴다)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUNONCE_KEY = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"  # 다음 로그인 때 한 번 (지금 못 지운 폴더 지우기)
+PENDING = f"{APP_ID}-remove"
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"  # 작업 관리자에서 켜고 끈 기록
 UNINSTALL_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}"
 NO_WINDOW = 0x08000000
@@ -80,6 +82,21 @@ def shortcuts():
 
 def installed_exe():
     return install_dir() / f"{APP}.exe"
+
+
+def installed_version():
+    """설치돼 있는 버전 (제거 목록에 적어 둔 것). 없으면 None."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
+            return str(winreg.QueryValueEx(key, "DisplayVersion")[0])
+    except OSError:
+        return None
+
+
+def documents_dir():
+    if apppaths.SANDBOX:
+        return Path(apppaths.SANDBOX) / "Documents"
+    return _folder(0x05) or Path.home() / "Documents"
 
 
 def is_installed_copy():
@@ -245,7 +262,9 @@ def running():
     h = k32.OpenMutexW(0x00100000, False, MUTEX)
     if h:
         k32.CloseHandle(h)
-    return bool(h)
+        return True
+    # 접근 거부(5): 표식은 있는데 열 수 없다 = 관리자 권한으로 켜진 프로그램. '꺼져 있음'으로 보면 안 된다 (2차 리뷰 설치 #4)
+    return ctypes.get_last_error() == 5
 
 
 def ask_quit(timeout=10.0):
@@ -324,24 +343,60 @@ def remove_tree(path, seconds=6.0):
     return not path.exists()
 
 
+def _cmd_path(path):
+    """명령 줄에 적을 경로. 사용자 폴더(%LOCALAPPDATA%) 아래면 그 이름으로 적는다 — 한글 사용자 이름이 명령 줄에 그대로 들어가지 않게
+    (cmd 가 실행할 때 풀어 쓴다)."""
+    local, text = os.environ.get("LOCALAPPDATA"), str(path)
+    if local and _under(text, local):
+        return "%LOCALAPPDATA%" + text[len(local.rstrip("\\/")):]
+    return text
+
+
 def remove_later(paths):
-    """이 프로세스가 끝난 뒤에 폴더를 지운다 (실행 중인 자기 자신은 지울 수 없어서, 창 없는 cmd 에게 맡긴다).
-    경로는 환경 변수로 넘긴다 — 명령 줄에 한글 경로를 직접 쓰지 않는다.
-    주의(O-12): 창 없는 cmd 가 ping 으로 기다리며 되풀이하는 모양은 백신이 의심하기 좋다. 새 방식을 만들기보다
-    이 한 곳만 쓰고, 남은 폴더는 다음 설치·제거가 다시 지운다."""
-    env = dict(os.environ)
-    wipe, check = [], []
-    for i, p in enumerate(paths):
+    """지금 못 지운 폴더(돌고 있는 자기 자신의 폴더)를 다음에 윈도우에 로그인할 때 지운다:
+    윈도우가 한 번만 실행하고 스스로 지우는 RunOnce 항목에 지우기 명령을 남긴다.
+    예전에는 창 없는 cmd 가 ping 으로 기다리며 되풀이해 지웠다 — 백신이 의심하기 좋은 모양이라 바꿨다 (1차 O-12).
+    그 사이에 다시 설치하면 install() 이 이 예약을 지운다 (새로 깐 프로그램이 지워지지 않게)."""
+    parts = []
+    for p in paths:
         if not _safe_to_delete(p):
             raise RuntimeError(f"지우면 안 되는 폴더: {p}")
-        env[f"D2R_RM{i}"] = str(p)
-        wipe.append(f'(if exist "%D2R_RM{i}%" rmdir /s /q "%D2R_RM{i}%" >nul 2>&1)')
-        check.append(f'(if exist "%D2R_RM{i}%" set D2R_LEFT=1)')
-    # 1초 간격으로 최대 90번: 지워 보고, 다 없어졌으면 끝낸다
-    loop = (f'for /l %i in (1,1,90) do @({" & ".join(wipe)} & set D2R_LEFT=& {" & ".join(check)} & '
-            f'(if not defined D2R_LEFT exit) & ping -n 2 127.0.0.1 >nul)')
-    subprocess.Popen(f'cmd.exe /v:off /d /s /c "{loop}"', env=env, cwd=os.environ.get("SystemRoot", "C:/Windows"),
-                     creationflags=NO_WINDOW, close_fds=True)
+        parts.append(f'rmdir /s /q "{_cmd_path(p)}"')
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUNONCE_KEY) as key:
+        winreg.SetValueEx(key, PENDING, 0, winreg.REG_SZ, "cmd.exe /d /c " + " & ".join(parts))
+
+
+def pending_removal():
+    """다음 로그인 때 지우기로 예약해 둔 명령 (없으면 None)."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNONCE_KEY) as key:
+            return winreg.QueryValueEx(key, PENDING)[0]
+    except OSError:
+        return None
+
+
+def cancel_removal():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNONCE_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            _delete_value(key, PENDING)
+    except OSError:
+        pass
+
+
+def keep_posts(posts):
+    """자료 폴더에 둔 판매글(바탕화면에 못 써서 거기 만든 것)을 문서 폴더로 옮긴다 — 제거가 사용자의 글을 지우지 않게
+    (묻지 않는 제거 --quiet 포함, 2차 리뷰 설치 #3). → 옮긴 폴더 (옮길 것이 없으면 None). 옮기다 실패하면 OSError"""
+    files = sorted(Path(posts).glob("*.txt")) if Path(posts).is_dir() else []
+    if not files:
+        return None
+    dest = documents_dir() / f"{TITLE} 판매글"
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        to, n = dest / f.name, 1
+        while to.exists():  # 같은 이름이 있으면 덮어쓰지 않고 번호를 붙인다
+            to, n = dest / f"{f.stem} ({n}){f.suffix}", n + 1
+        shutil.move(str(f), str(to))
+    return dest
 
 
 # ---------- 제거 ----------
@@ -350,20 +405,29 @@ def uninstall(quiet=False):
     제거 목록 항목은 파일이 지워진 뒤(또는 지우기가 예약된 뒤)에 지운다 — 실패하면 다시 시도할 곳이 남는다.
     → 종료 코드 (0 지움·지우기 예약, 1 취소, 2 일부를 못 지움)"""
     u = ctypes.windll.user32
+    posts = data_dir() / "data" / "판매글"  # 바탕화면에 못 써서 자료 폴더에 둔 판매글 (sell.write_post)
     if not quiet:
-        posts = data_dir() / "data" / "판매글"  # 바탕화면에 못 써서 자료 폴더에 둔 판매글 (sell.write_post)
         kept = sorted(posts.glob("*.txt")) if posts.is_dir() else []
         text = (f"{TITLE}를 이 컴퓨터에서 지울까요?\n\n"
                 "지워지는 것:\n"
                 "  · 프로그램, 설정, 받아 둔 거래 자료, 판독 기록, 판매 목록\n"
                 "  · 윈도우 켤 때 같이 켜기 등록, 바로가기\n"
-                + (f"  · 바탕화면에 못 써서 자료 폴더에 만든 판매글 {len(kept)}개 — 남기려면 먼저 옮기세요:\n"
-                   f"    {posts}\n" if kept else "")
-                + "남는 것: 바탕화면에 만들어 둔 판매글 (txt)")
+                "남는 것: 바탕화면에 만들어 둔 판매글 (txt)"
+                + (f"\n  · 자료 폴더에 만든 판매글 {len(kept)}개는 문서 폴더의 '{TITLE} 판매글'로 옮겨 둡니다" if kept else ""))
         if u.MessageBoxW(None, text, f"{SHOWN} 지우기", 0x4 | 0x20 | 0x100 | 0x40000) != 6:  # 예/아니요, 기본 '아니요'
             return 1
     target, data = install_dir(), data_dir()
     stop_program(target)
+    if running():  # 관리자 권한으로 켜진 것 등: 끄지 못한 채 지우면 반쯤 지워진 설치가 남는다
+        if not quiet:
+            u.MessageBoxW(None, f"켜져 있는 {TITLE}를 끄지 못해 지우지 않았습니다.\n"
+                                "작업 관리자에서 끝낸 뒤 다시 지워 주세요.", f"{SHOWN} 지우기", 0x30 | 0x40000)
+        return 2
+    try:
+        moved = keep_posts(posts)
+    except OSError as ex:  # 사용자의 글을 옮기지 못했으면 자료 폴더는 지우지 않는다
+        apppaths.log(f"판매글을 옮기지 못함: {ex!r}")
+        moved = False
     unregister(entry=False)
     try:  # 설치 파일이 임시 폴더에 남긴 설치 기록도 지운다 (setup_main.LOG 와 같은 이름)
         (Path(os.environ.get("TEMP") or os.environ.get("TMP") or ".") / f"{apppaths.APP_ID}-setup.log").unlink()
@@ -372,32 +436,34 @@ def uninstall(quiet=False):
     leftovers = [target.with_name(APP + ".new"), target.with_name(APP + ".old")]  # 설치가 도중에 멈춘 흔적
     me_inside = apppaths.FROZEN and _under(sys.executable, target)
     left = []
-    for p in [data, target, *leftovers]:
+    for p in ([] if moved is False else [data]) + [target, *leftovers]:
         if p.exists() and (p == target and me_inside or not remove_tree(p)):  # 돌고 있는 나 자신의 폴더는 나중에
             left.append(p)
     scheduled = False
     if left:
         try:
-            remove_later(left)  # 내가 끝난 뒤에 지워진다
+            remove_later(left)  # 다음 로그인 때 지워진다
             scheduled = True
         except Exception as ex:
             apppaths.log(f"나중에 지우기를 예약하지 못함: {ex!r}")
     if not left or scheduled:
         unregister_entry()
     if not quiet:
+        note = (f"\n\n자료 폴더의 판매글은 여기로 옮겼습니다:\n{moved}" if moved else
+                f"\n\n자료 폴더의 판매글을 옮기지 못해 자료 폴더는 남겨 두었습니다:\n{posts}" if moved is False else "")
         if not left:
-            text, icon = f"{TITLE}를 지웠습니다.", 0x40
+            text, icon = f"{TITLE}를 지웠습니다." + note, 0x40
         elif scheduled:
-            text, icon = f"{TITLE}를 지우는 중입니다.\n프로그램 폴더는 잠시 뒤 완전히 지워집니다.", 0x40
+            text, icon = (f"{TITLE}를 지웠습니다.\n프로그램 폴더는 다음에 윈도우에 로그인할 때 마저 지워집니다." + note), 0x40
         else:
             text = (f"{TITLE}를 다 지우지 못했습니다.\n이 폴더를 직접 지워 주세요:\n"
-                    + "\n".join(str(p) for p in left))
+                    + "\n".join(str(p) for p in left) + note)
             icon = 0x30
-        if icon == 0x40:
+        if icon == 0x40 and moved is None:
             u.MessageBoxTimeoutW(None, text, f"{SHOWN} 지우기", icon | 0x40000, 0, 6000)
-        else:  # 못 지운 것은 사용자가 읽고 닫을 때까지 둔다
+        else:  # 못 지운 것·옮긴 곳은 사용자가 읽고 닫을 때까지 둔다
             u.MessageBoxW(None, text, f"{SHOWN} 지우기", icon | 0x40000)
-    return 0 if not left or scheduled else 2
+    return 0 if (not left or scheduled) and moved is not False else 2
 
 
 # ---------- 설치 (설치 파일이 부른다) ----------
@@ -433,13 +499,41 @@ def _extract(payload, dest, progress):
                 progress(done)
 
 
-def install(payload, autostart_on=True, desktop_on=True, progress=None):
+def _check_files(folder, expect):
+    """풀어 놓은 파일이 묶을 때와 같은가 (개수·크기). 백신이 onnxruntime.dll 같은 파일 하나만 지우면 프로그램은 켜지지만
+    조용히 판독이 나빠진다 (2차 리뷰 설치 #11). expect: payload.json 의 {"files": 개수, "bytes": 크기}"""
+    if not expect or not expect.get("files"):
+        return
+    files = [p for p in Path(folder).rglob("*") if p.is_file()]
+    size = sum(p.stat().st_size for p in files)
+    if len(files) != expect["files"] or size != expect.get("bytes", size):
+        raise InstallError(f"풀어 놓은 프로그램 파일이 모자랍니다 ({expect['files']}개 중 {len(files)}개). "
+                           "백신이 일부 파일을 지웠거나 설치 파일이 온전하지 않습니다.\n"
+                           "백신의 차단·격리 기록을 확인하거나 설치 파일을 다시 받아 주세요. 이전 버전은 그대로 두었습니다.")
+
+
+def _restart_old(target, was_running):
+    """설치가 실패해 옛 설치로 되돌렸을 때, 설치하려고 꺼 두었던 옛 프로그램을 다시 켠다 (2차 리뷰 #12).
+    → 다시 켰으면 True"""
+    exe = Path(target) / f"{APP}.exe"
+    if not was_running or not exe.is_file():
+        return False
+    try:
+        launch(exe, "--autostart")  # 안내 창 없이 조용히 켠다
+        return True
+    except OSError as ex:
+        apppaths.log(f"옛 프로그램을 다시 켜지 못함: {ex!r}")
+        return False
+
+
+def install(payload, autostart_on=True, desktop_on=True, progress=None, expect=None):
     """payload(프로그램 폴더를 묶은 tar.xz)를 설치 위치에 풀고 윈도우에 등록한다. 자료·설정은 건드리지 않는다.
-    옆 폴더(.new)에 풀어 확인한 뒤 옛 폴더와 바꾼다: 어디서 실패하든 옛 설치가 그대로 돌아온다.
+    옆 폴더(.new)에 풀어 확인한 뒤 옛 폴더와 바꾼다: 어디서 실패하든 옛 설치가 그대로 돌아오고, 켜져 있었으면 다시 켠다.
     등록(제거 목록·바로가기·자동 시작)은 교체가 끝난 뒤에만 한다.
-    progress(받은 바이트): 진행 표시용. → 설치한 폴더"""
+    progress(받은 바이트): 진행 표시용. expect: 묶을 때의 파일 개수·크기 (풀어 놓은 것과 대조). → 설치한 폴더"""
     target = install_dir()
     new, old = target.with_name(APP + ".new"), target.with_name(APP + ".old")
+    cancel_removal()  # 지우고 로그인하기 전에 다시 까는 경우: 다음 로그인 때 새로 깐 프로그램을 지우지 않게
     for stale in (new, old):  # 지난 설치가 도중에 멈춘 흔적
         if stale.exists() and not remove_tree(stale, 10):
             raise InstallError(f"이전 설치의 임시 폴더를 지우지 못했습니다 (다른 프로그램이 쓰고 있습니다).\n{stale}")
@@ -448,6 +542,7 @@ def install(payload, autostart_on=True, desktop_on=True, progress=None):
         exe = new / f"{APP}.exe"
         if not exe.is_file() or exe.stat().st_size == 0:
             raise InstallError("설치 파일이 온전하지 않습니다 (프로그램 파일이 없습니다). 설치 파일을 다시 받아 주세요.")
+        _check_files(new, expect)
     except InstallError:
         remove_tree(new, 5)
         raise
@@ -455,7 +550,12 @@ def install(payload, autostart_on=True, desktop_on=True, progress=None):
         remove_tree(new, 5)
         raise InstallError("설치 파일을 푸는 중 문제가 생겼습니다. 디스크 공간이 모자라거나 백신이 막았을 수 있습니다.\n"
                            "이전 버전은 그대로 두었습니다.") from ex
+    was_running = running()
     stop_program(target)  # 새 것이 준비된 다음에야 옛 것을 끈다
+    if running():  # 관리자 권한으로 켜진 것은 끄지 못한다 → 폴더를 바꾸려다 실패하기 전에 멈춘다 (2차 리뷰 설치 #4)
+        remove_tree(new, 5)
+        raise InstallError("켜져 있는 프로그램을 끄지 못했습니다 (관리자 권한으로 켜져 있을 수 있습니다).\n"
+                           "작업 관리자에서 D2R 시세 도우미를 끝낸 뒤 다시 설치해 주세요. 이전 버전은 그대로 두었습니다.")
     had_old = target.exists()
     try:
         if had_old:
@@ -468,8 +568,9 @@ def install(payload, autostart_on=True, desktop_on=True, progress=None):
             raise
     except OSError as ex:
         remove_tree(new, 5)
+        again = _restart_old(target, was_running and had_old)
         raise InstallError("프로그램 폴더를 바꾸지 못했습니다 (다른 프로그램이 쓰고 있을 수 있습니다). "
-                           "이전 버전은 그대로 두었습니다.") from ex
+                           "이전 버전은 그대로 두었습니다" + (" (다시 켰습니다)." if again else ".")) from ex
     try:
         register(target, autostart_on, desktop_on)
     except Exception as ex:
@@ -487,7 +588,9 @@ def install(payload, autostart_on=True, desktop_on=True, progress=None):
                 unregister()
             except Exception:
                 pass
-        raise InstallError("윈도우에 등록하지 못했습니다. 이전 버전이 있으면 그대로 두었습니다.") from ex
+        again = _restart_old(target, was_running and had_old)
+        raise InstallError("윈도우에 등록하지 못했습니다. 이전 버전이 있으면 그대로 두었습니다"
+                           + (" (다시 켰습니다)." if again else ".")) from ex
     if had_old:
         remove_tree(old, 10)  # 못 지워도 설치는 성공이다 (다음 설치·제거가 다시 지운다)
     return target
