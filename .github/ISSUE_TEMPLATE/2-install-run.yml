@@ -1,0 +1,58 @@
+name: 설치나 실행이 안 돼요
+description: 설치가 안 되거나, 켜지지 않거나, 단축키를 눌러도 반응이 없거나, 멈출 때
+title: "[설치·실행] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        빨간 별표(*)가 있는 칸만 채우면 됩니다. 위의 제목 칸에는 증상을 짧게 이어서 적어 주세요. (예: `[설치·실행] Alt+Q를 눌러도 안 떠요`)
+
+        **올린 글과 파일은 누구나 볼 수 있습니다.** 배틀태그·전화번호 같은 것은 적지 마세요.
+  - type: dropdown
+    id: when
+    attributes:
+      label: 언제 문제가 생겼나요?
+      options:
+        - 설치 파일을 받거나 실행할 때
+        - 프로그램을 켤 때
+        - Alt+Q 같은 단축키를 누를 때
+        - 시세를 받아올 때
+        - 프로그램을 지울 때
+        - 그 밖에
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 무슨 일이 있었나요?
+      description: 무엇을 눌렀고 어떻게 됐는지 적어 주세요. 오류 창이 떴다면 그 글이나 그림도 함께 넣어 주세요.
+      placeholder: "예) 게임에서 Alt+Q를 눌렀는데 아무 창도 안 떠요"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: 윈도우 버전
+      options:
+        - 윈도우 11
+        - 윈도우 10
+        - 잘 모르겠어요
+  - type: input
+    id: antivirus
+    attributes:
+      label: 쓰고 있는 백신
+      placeholder: "예) 알약, V3, 없음"
+  - type: textarea
+    id: file
+    attributes:
+      label: 기록 파일 붙이기 (프로그램이 켜질 때만)
+      description: |
+        1. 작업 표시줄 오른쪽 아래(시계 옆)의 금색 '시' 아이콘을 누르고 **신고용 기록 모으기**를 누릅니다.
+        2. 바탕화면에 생긴 `D2R시세도우미_신고_….zip` 파일을 이 칸으로 끌어다 놓습니다.
+
+        프로그램이 아예 안 켜지면 비워 두세요.
+      placeholder: 여기로 파일을 끌어다 놓으세요
+  - type: markdown
+    attributes:
+      value: 다 적었으면 맨 아래 초록색 **Create** 버튼을 누르세요. 그러면 올라갑니다.

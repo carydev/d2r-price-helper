@@ -1,0 +1,47 @@
+name: 아이템을 잘못 읽었어요
+description: 다른 아이템으로 나오거나, 옵션 숫자·홈 수가 틀리거나, 시세·판매글이 이상할 때
+title: "[잘못 읽음] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        빨간 별표(*)가 있는 칸만 채우면 됩니다. 위의 제목 칸에는 아이템 이름을 이어서 적어 주세요. (예: `[잘못 읽음] 어나이얼러스`)
+
+        **올린 글과 파일은 누구나 볼 수 있습니다.** 배틀태그·전화번호 같은 것은 적지 마세요.
+  - type: textarea
+    id: item
+    attributes:
+      label: 어떤 아이템이었나요?
+      description: 게임에 나온 이름과, 틀리게 나온 옵션을 적어 주세요.
+      placeholder: "예) 어나이얼러스, 모든 저항 +12"
+    validations:
+      required: true
+  - type: textarea
+    id: shown
+    attributes:
+      label: 프로그램에는 어떻게 나왔나요?
+      description: 창에 나온 글을 적거나, 창을 찍은 그림을 이 칸에 끌어다 놓으세요.
+      placeholder: "예) 모든 저항이 +2로 나왔어요"
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: 기록 파일 붙이기 (있으면 훨씬 빨리 고칠 수 있어요)
+      description: |
+        1. 작업 표시줄 오른쪽 아래(시계 옆)의 금색 '시' 아이콘을 누르고 **신고용 기록 모으기**를 누릅니다.
+        2. 바탕화면에 생긴 `D2R시세도우미_신고_….zip` 파일을 이 칸으로 끌어다 놓습니다.
+        3. 칸 안에 파일 이름이 나타나면 붙은 것입니다.
+      placeholder: 여기로 파일을 끌어다 놓으세요
+  - type: dropdown
+    id: mod
+    attributes:
+      label: 게임 모드를 쓰고 있나요?
+      options:
+        - 안 써요
+        - 써요
+        - 잘 모르겠어요
+  - type: markdown
+    attributes:
+      value: 다 적었으면 맨 아래 초록색 **Create** 버튼을 누르세요. 그러면 올라갑니다.

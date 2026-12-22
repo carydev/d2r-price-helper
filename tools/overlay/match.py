@@ -917,7 +917,11 @@ class Matcher:
         self.last = {"kind": kinds.get(kind) or "재료", "ko": it["ko"], "en": en, "variant": want, "base": bname,
                      "eth": state["eth"], "cat": (sv[0] if sv else v["cat"]) if v else "none",
                      "rows": rows[:5], "old": (v or {}).get("old", [])[:3],
-                     "mine": {d["lines"][i]["t"]: x for i, x in mine.items()} if d else {}}
+                     "mine": {d["lines"][i]["t"]: x for i, x in mine.items()} if d else {},
+                     # 줄마다 게임 범위와 대조해 정한 수치 — 판매글이 같은 값을 쓴다 (2026-12-22: 팝업은 12, 판매글은 '2올레')
+                     "read": [{"row": x["row"], "text": R.show_value(x["line"], x["vals"]), "vals": list(x["vals"]),
+                               "ok": R.check_vals({**x["line"], "note": None}, x["vals"])[0], "var": x["pct"] is not None}
+                              for x in res["lines"] if x["line"].get("v")] if res else []}
         return "\n".join(out)
 
     def rivals(self, en, kind, rows, res):

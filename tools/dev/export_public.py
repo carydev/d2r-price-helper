@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # 공개하는 것 (docs/배포_계획.md §2-1)
 ALLOW = [
     "LICENSE", "update.json", "README.md", ".gitignore", ".github/ISSUE_TEMPLATE/*",
-    "assets/icon.ico",
+    "assets/icon.ico", "assets/readme/*.png",
     "tools/apppaths.py", "tools/winstall.py", "tools/uistyle.py", "tools/collect.py", "tools/prices.py",
     "tools/history.py", "tools/rolls.py", "tools/magic_rare.py", "tools/aliases.json",
     "tools/overlay/*.py",
@@ -41,7 +41,7 @@ if LOCAL.exists():
     PRIVATE += [(line.strip(), "개인 목록") for line in LOCAL.read_text(encoding="utf-8").splitlines()
                 if line.strip() and not line.startswith("#")]
 NO_SCAN = ["tools/overlay/models/licenses/*"]  # 제3자 라이선스 원문 (저작권자 메일이 들어 있는 게 정상)
-TEXT = {".py", ".json", ".md", ".txt", ""}
+TEXT = {".py", ".json", ".md", ".txt", ".yml", ""}
 
 
 def picked():

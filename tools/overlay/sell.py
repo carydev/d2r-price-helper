@@ -98,6 +98,8 @@ SLANG = [  # (띄어쓰기 없앤 줄에 맞출 정규식, 만들 말) — 위�
     (rf"^독저항{N}", "{}포레"),
     (rf"^타격회복속도{N}", "{}타회"),
     (rf"^(번개|화염|냉기|독)기술피해{N}", "elem"),  # 화염 기술 피해 +15% → 15화피
+    (rf"^경험치획득량{N}", "경험치{}"),
+    (rf"^마법흡수{N}", "마법흡수{}"),
     (rf"^{N}([가-힣]+)[\(\[]([가-힣]+)전용[\)\]]?$", "skill"),  # +3 화염벽(원소술사 전용)
 ]
 OCR_FIX = [("피매", "피해"), ("시집에", "시전"), ("시집", "시전"), ("발어력", "방어력"), ("학률", "확률"),
@@ -175,24 +177,54 @@ def memo_ranges(texts):
     return out
 
 
-def slang(texts, alts=None, charm=False):
+def checked_words(read, texts, alts):
+    """유니크·세트·룬워드: 시세 창이 게임 범위와 대조해 정한 수치(matcher.last['read'])로 만든 은어 → {줄 번호: (은어, 변동옵인가)}.
+    첫 판독 글을 그대로 쓰면 시세 창은 맞는데 판매글만 틀린다 ('모든 저항 12' → '2올레', '공격 속도 80%' → '8공속').
+    수치가 범위 밖이거나 못 읽은 줄은 은어가 None 이다 — 틀린 숫자를 적느니 뺀다."""
+    out = {}
+    for x in read or []:
+        r = x["row"]
+        out[r] = (None, False)
+        if not x["ok"] or r >= len(texts):
+            continue
+        nums = {abs(v) for v in x["vals"]}
+        for raw in [x["text"], texts[r]] + list(alts[r]):  # 게임 문구로 못 만들면 읽은 글로 — 단, 수치가 같을 때만
+            w = slang_text(norm(raw))
+            n = re.search(r"\d+", w or "")
+            if w and (not n or int(n.group()) in nums):
+                out[r] = (w, x["var"])
+                break
+    return out
+
+
+def slang(texts, alts=None, charm=False, checked=None, limit=None):
+    """툴팁 줄들 → 은어 목록 (위에서부터). checked: checked_words 의 결과 — 있는 줄은 그 값을 쓴다.
+    limit: 이보다 많으면 고정 옵션부터 뺀다 (변동옵이 값을 가른다)."""
     alts = alts or [[] for _ in texts]
+    checked = checked or {}
     ranges = memo_ranges(list(texts) + [a for al in alts for a in al])
-    out = []
-    for t, a in zip(texts, alts):
+    out = []  # (줄 번호, 은어, 중요도: 0 대조한 변동옵 · 1 대조한 고정 옵션 · 2 읽은 그대로)
+    for r, (t, a) in enumerate(zip(texts, alts)):
+        if r in checked:
+            w, var = checked[r]
+            if w:
+                out.append((r, w, 0 if var else 1))
+            continue
         w = slang_one([t] + list(a), charm)
         if not w:
             continue
         k, num = kind_of(w), re.search(r"\d+", w)
         if k in ranges and num and not ranges[k][0] <= int(num.group()) <= ranges[k][1]:
             continue  # 범위 밖 = 오독
-        out.append(w)
-    seen, keep = set(), []  # 같은 종류(패캐·스킬…)가 두 번 나오면 첫 것만
-    for w in out:
-        if kind_of(w) not in seen:
-            seen.add(kind_of(w))
-            keep.append(w)
-    return keep
+        out.append((r, w, 2))
+    seen, keep = set(), []  # 같은 종류(패캐·스킬…)가 두 번 나오면 대조한 것, 그다음 첫 것만
+    for x in sorted(out, key=lambda x: (x[2] == 2, x[0])):
+        if kind_of(x[1]) not in seen:
+            seen.add(kind_of(x[1]))
+            keep.append(x)
+    if limit and len(keep) > limit:
+        keep = sorted(keep, key=lambda x: (x[2], x[0]))[:limit]
+    return [w for _, w, _ in sorted(keep)]
 
 
 def vote(pattern, texts):
@@ -220,7 +252,8 @@ def item_from(info, scan):
     every = list(texts) + [a for al in alts for a in al] + list(scan.get("extra") or [])
     kind, ko, eth = info.get("kind") or "", info["ko"], bool(info.get("eth"))
     charm = "부적" in ko
-    opts = slang(texts[1:], alts[1:], charm=charm)
+    named = checked_words(info.get("read"), texts, alts)
+    opts = slang(texts[1:], alts[1:], charm=charm, checked={r - 1: v for r, v in named.items() if r}, limit=7)
     short = ko
     if kind == "룬워드":
         base = info.get("base") or ""
@@ -610,5 +643,5 @@ def write(matcher, progress=lambda m: None, lock=None):
     left = f"만드는 동안 담은 {len(rest)}개는 판매 목록에 남김" if rest else "판매 목록은 비웠습니다"
     return ok, (f"판매글이 완성됐습니다 ({len(items)}개)\n▶ {where} {path.name}\n"
                 f"   {sum(m['n'] for m in merged)}개 · 가격 칸(____)은 직접 채워 주세요 · {how}\n"
-                f"{note} · {left} (아이콘 메뉴 → 기록 폴더 열기 → data/sell_history 에 남겨 둠)\n"
+                f"{note} · {left} (아이콘 메뉴의 '기록 폴더 열기' 안 data/sell_history 에 남겨 둠)\n"
                 f"(최근 낙찰 내역은 옆의 '{path.stem}_참고.txt' 에 따로 있습니다. 판매글 파일은 통째로 붙여 넣어도 됩니다)")
